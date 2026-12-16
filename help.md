@@ -97,7 +97,7 @@ Delete finished audiobooks and voice previews without leaving the app. Everythin
 How to write the chapter files so the book reads well.
 
 ### Steps
-1. Put one chapter in each file, all in the same folder (not in subfolders). Markdown (.md) and plain text (.txt) files both work, saved from any text editor, including Notepad on Windows. A file called pronunciations.txt is never read as a chapter (see Pronunciations).
+1. Put one chapter in each file, all in the same folder (not in subfolders). Markdown (.md) and plain text (.txt) files both work, saved from any text editor. A file called pronunciations.txt is never read as a chapter (see Pronunciations).
 2. Start each file name with a two-digit number: 01, 02 … 10. Two digits keep chapter 10 from sorting before chapter 2.
 3. Start each file with a heading, for example: # Chapter One — The Color of Almost Dark. It is read aloud at the start of the chapter, followed by a longer pause, and it becomes the chapter name in Books.
 4. Separate paragraphs with a blank line. A short pause is added after each one.
@@ -363,7 +363,7 @@ The app checks once a day. **Check now** in Settings checks straight away, and t
 Audiobook Maker is free, with no ads, no account and nothing to unlock. If it's useful to you and you'd like to say thanks, **Buy me a coffee** in Settings, under About, opens a page where you can support my free apps (buymeacoffee.com/sushi_samurai). It's entirely optional: the app never asks or reminds you.
 
 ## Keyboard
-The main actions have keyboard shortcuts. On Windows, use Ctrl where it says ⌘.
+The main actions have keyboard shortcuts.
 
 - **⌘Return**: next step, or Create audiobook on the last step.
 - **⌘[**: back a step.
@@ -377,31 +377,14 @@ The main actions have keyboard shortcuts. On Windows, use Ctrl where it says ⌘
 - **Space**: play or pause the player (when the cursor isn't in a text box).
 - **Esc**: close Settings, this guide and other small windows.
 
-On a Mac these are also in the menu bar: File has New Book and Open…, Help has this guide, and the Audiobook Maker menu has About and Settings.
+These are also in the menu bar: File has New Book and Open…, Help has this guide, and the Audiobook Maker menu has About and Settings.
 
 ### Easier reading
 - **Larger text** in Settings, under Display, draws everything a little bigger. The window grows to fit, so it suits a screen bigger than a 13-inch laptop's.
 - All text meets the WCAG AA contrast level against its background.
 - VoiceOver can't read the app's window yet, because the toolkit it's built with doesn't support it.
 
-## Windows
-This guide is written for a Mac. On Windows everything works the same way, with these differences.
-
-### Names that differ
-- Use Ctrl where the guide says ⌘: Ctrl+A selects every chapter, and Ctrl+, opens Settings.
-- Show in Finder is called Show in Explorer.
-- Text files (pronunciations.txt, Who said what) open in Notepad instead of TextEdit.
-- Books doesn't exist on Windows. Play the .m4b in the app, or in an audiobook app such as VLC, or export MP3s.
-
-### Setting up
-1. Install Python 3.11 from python.org, and uv (see docs.astral.sh/uv).
-2. Install FFmpeg: in PowerShell, run winget install Gyan.FFmpeg
-3. In PowerShell, in the project folder, run: uv venv --python 3.11 .venv
-4. Then run: uv pip install --python .venv\Scripts\python.exe -r requirements.txt
-5. Double-click Audiobook Maker.bat to start the app.
-
-### Tips
-- Gentle mode still uses fewer cores and rests, but can't lower the app's priority as it does on a Mac.
+## Troubleshooting
 
 ### "hasn't been downloaded yet"
 - Kokoro's model and each of its voices download the first time they are used, so that first use needs the internet. Connect once and try again; after that they work offline.
