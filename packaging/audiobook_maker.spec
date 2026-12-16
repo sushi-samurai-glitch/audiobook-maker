@@ -1,5 +1,6 @@
 # PyInstaller recipe for the Mac app. Run through packaging/build_mac.sh, which installs what it needs first.
 # -*- mode: python -*-
+import importlib.util
 import re
 from pathlib import Path
 
@@ -19,6 +20,11 @@ hiddenimports = ["selfcheck", "downloads"]
 for package in ("kokoro", "misaki", "espeakng_loader", "en_core_web_sm", "phonemizer", "language_tags", "segments",
                 "csvw", "customtkinter", "num2words", "spacy", "thinc", "spacy_legacy", "spacy_loggers"):
     d, b, h = collect_all(package)
+    datas, binaries, hiddenimports = datas + d, binaries + b, hiddenimports + h
+
+# Newer transformers releases import `kernels`, which reads a JSON file next to its code at import time.
+if importlib.util.find_spec("kernels"):
+    d, b, h = collect_all("kernels")
     datas, binaries, hiddenimports = datas + d, binaries + b, hiddenimports + h
 
 # Packages that read their own version (or another's) with importlib.metadata at import time.
