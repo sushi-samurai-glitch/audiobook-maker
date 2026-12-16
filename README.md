@@ -18,7 +18,7 @@ also export one MP3 per chapter. Everything runs offline once the voices have do
 
 ## Download
 
-Get `Audiobook-Maker-<version>-mac-arm64.dmg` from the Releases page. It needs a Mac with Apple silicon (M1 or newer)
+Get `Audiobook-Maker-<version>-mac-arm64.dmg` from the [Releases page](https://github.com/sushi-samurai-glitch/audiobook-maker/releases/latest). It needs a Mac with Apple silicon (M1 or newer)
 and macOS 12 or later, plus about 1 GB of disk for the voices, which download the first time each one is used.
 Books in English only, for now.
 
@@ -40,7 +40,7 @@ Needs Python 3.11, [uv](https://docs.astral.sh/uv/), and FFmpeg and espeak-ng fr
 
 ```bash
 brew install ffmpeg espeak-ng
-git clone <this repository> audiobook-maker
+git clone https://github.com/sushi-samurai-glitch/audiobook-maker.git
 cd audiobook-maker
 uv venv --python 3.11 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
@@ -50,21 +50,11 @@ uv pip install --python .venv/bin/python -r requirements.txt
 Or double-click **Audiobook Maker.app** in the project folder. To open it from the Dock or Applications, drag an alias
 of it there rather than moving it. To build the .dmg yourself, see [packaging/README.md](packaging/README.md).
 
-## Run from source (Windows, untested)
-
-1. Install Python 3.11 and [uv](https://docs.astral.sh/uv/), then FFmpeg: `winget install Gyan.FFmpeg`
-2. In PowerShell, in the project folder:
-   ```powershell
-   uv venv --python 3.11 .venv
-   uv pip install --python .venv\Scripts\python.exe -r requirements.txt
-   ```
-3. Double-click **Audiobook Maker.bat**.
-
 ## Where files go
 
-A fresh install keeps its own files (saved narration, previews and settings) in the app data folder,
-and saves audiobooks to **Music/Audiobook Maker** (change it in Settings under Saving). A copy that was already in use
-keeps everything in its project folder, as before. Each book's settings are saved next to its chapters, in `audiobook-settings.json`.
+The app keeps its own files (saved narration, previews and settings) in
+**~/Library/Application Support/Audiobook Maker** and saves audiobooks to **Music/Audiobook Maker** (change it in
+Settings under Saving). Each book's settings are saved next to its chapters, in `audiobook-settings.json`.
 
 ## Privacy
 
