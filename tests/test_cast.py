@@ -51,6 +51,21 @@ def test_tag_before_a_quote_wins():
     assert cast.split("{Karos} “Fine,” she said.") == [("Fine.", "Karos"), ("she said.", None)]
 
 
+def test_unclosed_brace_after_a_tag_does_not_crash():
+    pieces = cast._pieces("{Mara} hello {world “Hi.”")
+    assert [p for p in pieces if p[0] == "quote"] == [("quote", "Hi.", None)]  # the tag isn't right before it
+    assert cast.find_names("{Mara} hello {world “Hi.”") == ["Mara"]
+
+
+def test_closest_tag_before_a_quote_wins():
+    assert cast._pieces("{Bob} looked at {Alice} “Hi.”")[1] == ("quote", "Hi.", "Alice")
+    assert cast.split("{Bob} looked at {Alice} “Hi.”")[-1] == ("Hi.", "Alice")
+
+
+def test_tag_must_sit_right_before_the_quote():
+    assert cast._pieces("{Bob} looked away. “Hi.”")[1] == ("quote", "Hi.", None)
+
+
 def test_tag_at_paragraph_start_covers_all_quotes():
     segments = cast.split("{Karos} He sighed. “Fine.” He turned. “Go.”")
     assert [s for s in segments if s[1]] == [("Fine.", "Karos"), ("Go.", "Karos")]
@@ -82,9 +97,9 @@ def run_cast(tmp_path, monkeypatch, chapters, cast_config, voice="am_michael"):
         return np.zeros(240, dtype=np.float32)
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(audiobook, "load_engine", lambda args: (24000, synth))
-    monkeypatch.setattr(audiobook, "build_m4b", lambda chapters, wavs, args, progress=None: Path("out/Book.m4b"))
-    monkeypatch.setattr(audiobook, "level_chapter", lambda wav, out: wav)
+    monkeypatch.setattr(audiobook, "load_engine", lambda args, **_: (24000, synth))
+    monkeypatch.setattr(audiobook, "build_m4b", lambda chapters, wavs, args, progress=None, cancel=None: Path("out/Book.m4b"))
+    monkeypatch.setattr(audiobook, "level_chapter", lambda wav, out, cancel=None: wav)
     args = SimpleNamespace(chapters=str(folder), engine="kokoro", voice=voice, speed=1.0, ref=None,
                            paragraph_pause=0.6, title_pause=1.2, sample=False, title="Book", author="Me",
                            cover=None, cast=cast_config)
@@ -136,11 +151,6 @@ def test_switching_back_and_forth_keeps_both_sets_of_renders(tmp_path, monkeypat
     assert run_cast(tmp_path, monkeypatch, CHAPTER, config) == []
 
 
-def test_chatterbox_ignores_character_voices():
-    args = SimpleNamespace(engine="chatterbox", voice="Chatterbox", cast={"enabled": True, "dialogue": "af_heart"})
-    assert audiobook.cast_voices(args) is None
-
-
 def test_scan_cast_counts_lines_and_writes_who_said_what(tmp_path):
     (tmp_path / "01.md").write_text("# One\n\n" + CHAPTER["01.md"] + "\n\n“Again,” Mara said.", encoding="utf-8")
     characters, unknown, report = audiobook.scan_cast(tmp_path)
@@ -167,3 +177,22 @@ def test_a_named_addressee_is_not_the_speaker():
 def test_narration_breaks_the_conversation():
     texts = ["“Four minutes,” Torvan said.", "“Wasted,” Wis said.", "The wind picked up.", "“Evidence.”"]
     assert cast.split_all(texts, KNOWN)[-1] == [("Evidence.", "")]
+
+
+def test_single_quoted_speech_is_found():
+    texts = ["‘Only me,’ said Mara. ‘I don’t know why.’", "'Is anyone there?' asked Tom. 'It's late.'"]
+    assert cast.single_quoted(texts)
+    first, second = cast.split_all(texts)
+    assert first == [("Only me.", "Mara"), ("said Mara.", None), ("I don’t know why.", "Mara")]
+    assert second == [("Is anyone there?", "Tom"), ("asked Tom.", None), ("It's late.", "Tom")]
+
+
+def test_a_word_in_single_quotes_is_not_speech_in_a_double_quote_book():
+    texts = ["“Hello,” said Tom.", "They called it 'progress' and went home.", "“Fine,” said Mara."]
+    assert not cast.single_quoted(texts)
+    assert cast.split_all(texts)[1] == [("They called it 'progress' and went home.", None)]
+
+
+def test_a_speech_left_open_runs_to_the_end_of_the_paragraph():
+    texts = ["Tom said, “It began long ago.", "“And it never ended.”"]
+    assert cast.split_all(texts)[0] == [("Tom said,", None), ("It began long ago.", "Tom")]

@@ -5,11 +5,10 @@ import threading
 import tkinter
 import tkinter.font
 
-import soundfile as sf
 
 import audiobook
 import desktop
-from run_settings import CHATTERBOX, KOKORO  # noqa: F401  (the step modules import them from here too)
+from run_settings import KOKORO  # noqa: F401  (the step modules import it from here too)
 
 KOKORO_VOICES = [
     "am_michael", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_onyx", "am_puck",
@@ -21,13 +20,9 @@ KOKORO_VOICES = [
 # Narration-friendly starting values; the Reset button restores them.
 RECOMMENDED = {
     "speed": 0.95,
-    "exaggeration": 0.5,
-    "cfg_weight": 0.3,
-    "temperature": 0.6,
     "paragraph_pause": audiobook.PARAGRAPH_PAUSE,
     "title_pause": audiobook.TITLE_PAUSE,
 }
-ENGINE_LABELS = {KOKORO: "Kokoro · fast", CHATTERBOX: "Chatterbox · expressive, slower"}
 ACCENT_CHOICES = {"Any accent": None, "American": "US", "British": "UK"}
 GENDER_CHOICES = {"Any voice": None, "Female": "Female", "Male": "Male"}
 PRONUNCIATIONS_TEMPLATE = """\
@@ -77,6 +72,26 @@ for tk_class in (tkinter.Variable, tkinter.Image, tkinter.font.Font):
     tk_class.__del__ = main_thread_finalizer(tk_class.__del__)
 
 
+def set_image(label, image, **options):
+    """Show image (a CTkImage, or None for no picture) on a CTkLabel.
+
+    CTkLabel.configure(image=None) leaves the old picture on its inner Tk label. Once that picture is freed, every
+    later change to the label fails with 'image "pyimage4" does not exist' (2026-11-25: importing a second book, or
+    picking a cover after a book with one). So the picture is taken off the Tk label as well."""
+    if image is None:
+        label._label.configure(image="")
+    label.configure(image=image, **options)
+
+
+def open_picture(path):
+    """The picture at path as RGB, with the file closed again (a file left open stays locked on Windows).
+    Raises if it's missing or not a picture, like an SVG an EPUB named cover.jpg."""
+    from PIL import Image
+
+    with Image.open(path) as image:
+        return image.convert("RGB")
+
+
 def voice_info(voice):
     """('Michael', 'US', 'Male') for am_michael: first letter is the accent, second the gender."""
     return voice[3:].title(), "US" if voice[0] == "a" else "UK", "Female" if voice[1] == "f" else "Male"
@@ -85,10 +100,3 @@ def voice_info(voice):
 def shorten(text, limit):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
-
-def clip_length(path):
-    try:
-        seconds = round(sf.info(path).duration)
-        return f"{seconds // 60}:{seconds % 60:02d}"
-    except Exception:
-        return ""

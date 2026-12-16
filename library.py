@@ -1,10 +1,15 @@
 """The books in the library pane: chapters folders the app has opened, and finished .m4b files found in out/.
 
+out/ here means the audiobooks folder (paths.OUT). A book's settings record where its finished .m4b was saved
+("saved"), so changing the audiobooks folder later never loses books made before. Only the default audiobooks folder
+is searched for audiobooks the library doesn't know: a folder the user chose may hold other people's audiobooks.
+
 Kept in app_state.json as a list of entries:
   folder    the chapters folder (None for an .m4b found in out/ whose folder isn't known)
   m4b       the .m4b file, only for those found-in-out/ books
   name      a name given with Rename; None shows the book's title
   pinned, archived, opened (when it was last opened, for the order)"""
+import os
 import re
 import time
 from pathlib import Path
@@ -83,13 +88,53 @@ def output_name(book):
     if book["m4b"]:
         return Path(book["m4b"]).stem
     name = book_settings.read_json(Path(book["folder"]) / book_settings.BOOK_FILE).get("output")
-    return name if isinstance(name, str) and name and name == audiobook.safe_name(name) else audiobook.safe_name(book_title(book))
+    return name if isinstance(name, str) and name and name == audiobook.safe_name(name, cut=False) else audiobook.safe_name(book_title(book))
+
+
+def same_file(a, b):
+    """Whether a and b are one file. On a Mac or Windows disk "the hobbit.m4b" and "The Hobbit.m4b" are, though
+    their resolved paths still differ in capitals."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+SAVED = "saved"  # in the book's settings: the full path of its finished .m4b, written when it is created
+
+
+def saved_file(folder):
+    """Where the book in folder last saved its audiobook, if that file is still there; else None."""
+    saved = book_settings.read_json(Path(folder) / book_settings.BOOK_FILE).get(SAVED)
+    return Path(saved) if isinstance(saved, str) and saved and Path(saved).is_file() else None
+
+
+def record_output(folder, m4b):
+    """The book in folder has just saved its audiobook as m4b: remember where."""
+    settings_file = Path(folder) / book_settings.BOOK_FILE
+    data = book_settings.read_json(settings_file)
+    if Path(folder).is_dir() and data.get(SAVED) != str(Path(m4b).resolve()):
+        book_settings.write_json(settings_file, {**data, SAVED: str(Path(m4b).resolve())})
 
 
 def output(book, out=None):
-    """The book's finished .m4b, whether or not it exists yet."""
+    """The book's finished .m4b, whether or not it exists yet: where it was saved, else where it would be saved in out."""
     out = paths.OUT if out is None else Path(out)
-    return Path(book["m4b"]) if book["m4b"] else Path(out) / f"{output_name(book)}.m4b"
+    if book["m4b"]:
+        return Path(book["m4b"])
+    name = f"{output_name(book)}.m4b"
+    saved = saved_file(book["folder"])
+    return saved if saved and saved.name == name else Path(out) / name
+
+
+def planned_output(folder, title, out=None):
+    """Where creating the book would save it, for the Create step: the name it has claimed while it still fits the
+    title (as claim_output keeps it), else the title made safe. Changes nothing."""
+    out = paths.OUT if out is None else Path(out)
+    base = audiobook.safe_name(title)
+    current = book_settings.read_json(Path(folder) / book_settings.BOOK_FILE).get("output") if folder else None
+    keep = isinstance(current, str) and re.fullmatch(re.escape(base) + r"( \(\d+\))?", current)
+    return Path(out) / f"{current if keep else base}.m4b"
 
 
 def claim_output(folder, title, out=None):
@@ -104,6 +149,17 @@ def claim_output(folder, title, out=None):
     current = data.get("output")
     mine = f"{current if isinstance(current, str) and current else base}.m4b".lower()
     taken = set()
+    # The book's own audiobook, which creating it again may replace: where it was saved, else (books made before
+    # that was recorded) the file it claimed in out, or in the default folder the file named after its title.
+    saved = saved_file(folder)
+    if saved:
+        mine_now = saved.resolve()
+    elif isinstance(current, str) and current:
+        mine_now = (Path(out) / f"{current}.m4b").resolve()
+    elif Path(out).resolve() == paths.DEFAULT_OUT.resolve():
+        mine_now = (Path(out) / f"{base}.m4b").resolve()
+    else:
+        mine_now = None
     for b in load():
         if key(b) == folder:
             continue
@@ -113,16 +169,63 @@ def claim_output(folder, title, out=None):
         # claimed may share a file: the first to be created again keeps it, and the other moves to "Title (2)".
         if claimed or (output(b, out).is_file() and name != mine):
             taken.add(name)
+
+    def free(name):
+        """No other book uses the name, and no file the app didn't make for this book has it in out (a folder
+        the user chose may already hold an audiobook of the same name, which must never be overwritten)."""
+        target = Path(out) / f"{name}.m4b"
+        return f"{name}.m4b".lower() not in taken and (not target.exists() or target.resolve() == mine_now or
+                                                         (mine_now is not None and same_file(target, mine_now)))
+
     # Keep the name already claimed while it still belongs to this title and no other book has taken it.
     if isinstance(current, str) and re.fullmatch(re.escape(base) + r"( \(\d+\))?", current) \
-            and f"{current}.m4b".lower() not in taken:
+            and free(current):
         return current
     name, n = base, 2
-    while f"{name}.m4b".lower() in taken:
+    while not free(name):
         name, n = f"{base} ({n})", n + 1
     if name != current:
-        book_settings.write_json(settings_file, {**data, "output": name})
+        changes = {"output": name}
+        if isinstance(current, str) and current:
+            # The finished files are renamed where they are, which may be an earlier audiobooks folder.
+            where = saved.parent if saved and saved.stem == current else Path(out)
+            rename_output(where, current, name)
+            if data.get(SAVED) and (where / f"{name}.m4b").is_file():
+                changes[SAVED] = str((where / f"{name}.m4b").resolve())
+        book_settings.write_json(settings_file, {**data, **changes})
     return name
+
+
+def rename_output(out, old, new):
+    """The book's title changed: give its finished files in out the new name, so creating it again replaces them
+    rather than leaving the old audiobook behind as a second book. Where playback stopped moves with the .m4b.
+    A file that can't be renamed is left as it was; the book is then simply created under the new name."""
+    out = Path(out)
+    for ending in (".m4b", " (MP3)", " - check report.txt"):
+        source, target = out / f"{old}{ending}", out / f"{new}{ending}"
+        if not source.exists() or (target.exists() and not same_file(source, target)):
+            continue
+        try:
+            if old.lower() == new.lower():
+                # Only the capitals change. A Mac or Windows disk sees one file under both names, so it goes
+                # through a name of its own first.
+                step = out / f"{old}{ending}.renaming"
+                source.rename(step)
+                try:
+                    step.rename(target)
+                except OSError:
+                    step.rename(source)
+                    raise
+            else:
+                source.rename(target)
+        except OSError:
+            continue
+        if ending == ".m4b":
+            state = book_settings.app_state()
+            positions = state.get("positions") if isinstance(state.get("positions"), dict) else {}
+            if str(source.resolve()) in positions:
+                positions[str(target.resolve())] = positions.pop(str(source.resolve()))
+                book_settings.update_state(positions=positions)
 
 
 def status(book, out=None):
@@ -138,8 +241,10 @@ def status(book, out=None):
 
 
 def discover(out=None):
-    """Add finished .m4b files in out/ that no book in the library made, and drop those whose file is gone."""
-    out = paths.OUT if out is None else Path(out)
+    """Add finished .m4b files in the default audiobooks folder that no book in the library made, and drop those whose
+    file is gone. A folder the user chose isn't searched: it may hold audiobooks the app didn't make, which Delete
+    would then send to the Trash."""
+    out = paths.DEFAULT_OUT if out is None else Path(out)
     books = load()
     made = {output(b, out).resolve() for b in books if b["folder"]}
     books = [b for b in books if b["folder"] or (Path(b["m4b"]).is_file() and Path(b["m4b"]).resolve() not in made)]
@@ -162,9 +267,8 @@ def sections(books):
 
 def audio_files(book, out=None):
     """What Delete always moves to the Trash: the .m4b, its MP3 folder and check report, and the book's saved narration."""
-    out = paths.OUT if out is None else Path(out)
-    name = output(book, out).stem
-    found = [output(book, out), Path(out) / f"{name} (MP3)", Path(out) / f"{name} - check report.txt"]
+    m4b = output(book, out)
+    found = [m4b, m4b.with_name(f"{m4b.stem} (MP3)"), m4b.with_name(f"{m4b.stem} - check report.txt")]
     if book["folder"]:
         found.append(audiobook.book_folder(book["folder"]))
     return [p for p in found if p.exists()]

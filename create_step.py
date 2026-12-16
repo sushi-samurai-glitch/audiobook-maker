@@ -1,20 +1,23 @@
 """The Create step, the Creating screen with its progress ring, and the Finished screen.
 
 A part of the main window (gui.App); self is the App."""
+import shutil
+import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from tkinter import Canvas
+from tkinter import Canvas, filedialog, messagebox
 
 import customtkinter as ctk
-from PIL import Image, ImageOps, ImageTk
+from PIL import ImageOps, ImageTk
 
-import audiobook
 import book_settings
+import desktop
 import downloads
+import estimate
 import library
 import paths
-from gui_common import COVER_BG, GENTLE_ON, KOKORO, REVEAL_LABEL, STEPS, SUMMARY_ROWS, shorten, voice_info
+from gui_common import COVER_BG, GENTLE_ON, REVEAL_LABEL, STEPS, SUMMARY_ROWS, open_picture, set_image, shorten, voice_info
 from theme import (
     AMBER,
     AMBER_SOFT,
@@ -69,6 +72,21 @@ class CreateStep:
             row.bind("<Enter>", lambda e, r=row: r.configure(fg_color=HOVER))
             row.bind("<Leave>", lambda e, r=row: r.configure(fg_color="transparent"))
             self.summary_rows[name] = value
+        # Where the audiobook will be saved; clicking it chooses another audiobooks folder.
+        i = len(SUMMARY_ROWS)
+        ctk.CTkFrame(rows, fg_color=LINE, height=1, corner_radius=0).grid(row=2 * i - 1, column=0, sticky="ew", padx=18)
+        row = ctk.CTkFrame(rows, fg_color="transparent", corner_radius=10, height=52)
+        row.grid(row=2 * i, column=0, sticky="ew", padx=4, pady=2)
+        row.grid_propagate(False)
+        row.grid_columnconfigure(1, weight=1)
+        row.grid_rowconfigure(0, weight=1)
+        label(row, "Save to", 13, TEXT3, width=110, anchor="w").grid(row=0, column=0, padx=(18, 8))
+        self.save_to_value = label(row, "", 13, TEXT, "bold", anchor="w", justify="left", wraplength=560)
+        self.save_to_value.grid(row=0, column=1, sticky="ew")
+        label(row, "Change…", 13, AMBER, "bold").grid(row=0, column=2, padx=(8, 18))
+        on_click(row, self.choose_out_folder)
+        row.bind("<Enter>", lambda e, r=row: r.configure(fg_color=HOVER))
+        row.bind("<Leave>", lambda e, r=row: r.configure(fg_color="transparent"))
 
         notes = ctk.CTkFrame(page, fg_color="transparent")
         notes.grid(row=2, column=0, sticky="ew", pady=(22, 0))
@@ -77,7 +95,7 @@ class CreateStep:
         time_box.grid(row=0, column=0, sticky="ew", padx=(0, 7))
         time_box.grid_propagate(False)
         time_box.grid_rowconfigure(0, weight=1)
-        self.estimate_text = label(time_box, "", 13, TEXT2, justify="left", anchor="w", wraplength=380)
+        self.estimate_text = label(time_box, "", 13, TEXT2, justify="left", anchor="w", wraplength=420)
         self.estimate_text.grid(row=0, column=0, sticky="w", padx=16)
         gentle_box = ctk.CTkFrame(notes, fg_color=CARD, border_color=CARD_LINE, border_width=1, corner_radius=12, height=60)
         gentle_box.grid(row=0, column=1, sticky="ew", padx=(7, 0))
@@ -94,7 +112,7 @@ class CreateStep:
         if not self.cover_path or not Path(self.cover_path).is_file():
             return None
         try:
-            image = ImageOps.fit(Image.open(self.cover_path).convert("RGB"), (size * 2, size * 2))
+            image = ImageOps.fit(open_picture(self.cover_path), (size * 2, size * 2))
         except Exception:
             return None
         return ctk.CTkImage(image, size=(size, size))
@@ -109,14 +127,10 @@ class CreateStep:
         chapters = f"{count} chapter{'s' if count != 1 else ''}"
         self.step_title.configure(text=shorten(title, 30))
 
-        kokoro = self.engine == KOKORO
-        if kokoro:
-            narrator = voice_info(self.voice_a)[0]
-            if self.voice_b:
-                narrator += f" + {voice_info(self.voice_b)[0]}"
-        else:
-            narrator = Path(self.clip).stem if self.clip else "Built-in voice"
-        if kokoro and self.cast.get("enabled"):
+        narrator = voice_info(self.voice_a)[0]
+        if self.voice_b:
+            narrator += f" + {voice_info(self.voice_b)[0]}"
+        if self.cast.get("enabled"):
             voices = len(self.cast.get("voices", {}))
             characters = f"{voices} character voice{'s' if voices != 1 else ''}"
         else:
@@ -125,23 +139,20 @@ class CreateStep:
         self.voice_book.configure(text=shorten(title, 22))
         self.voice_book_sub.configure(text=f"{shorten(author, 16) + ' · ' if author else ''}{chapters}")
         image = self.cover_image(56)
-        self.voice_cover.configure(image=image)
+        set_image(self.voice_cover, image)
         self.voice_facts["Narrator"].configure(text=shorten(narrator, 20))
-        self.voice_facts["Speed"].configure(text=f"{speed:.2f}" if kokoro else f"Pacing {self.cfg_weight.get():.2f}")
+        self.voice_facts["Speed"].configure(text=f"{speed:.2f}")
         self.voice_facts["Characters"].configure(text=characters)
         self.refresh_blend()
-        for card_ in self.extra_cards:
-            card_.grid() if kokoro else card_.grid_remove()
-        self.extras_note.grid(row=3, column=0, sticky="ew") if not kokoro else self.extras_note.grid_remove()
 
         if self.step != "create":
             return
         image = self.cover_image(180)
-        self.create_cover.configure(image=image, text="" if image else title)
-        made = set()
+        set_image(self.create_cover, image, text="" if image else title)
+        made, plan = set(), []
         if count:
-            with suppress(Exception):  # a half-saved chapter or missing clip: count nothing as made
-                made = audiobook.made_chapters(self.render_args())
+            with suppress(Exception):  # a half-saved chapter: count nothing as made
+                plan, made = self.book_plan(self.render_args())
         if not has_book:
             chapter_text = "No book chosen yet"
         elif made and len(made) >= count:
@@ -150,30 +161,36 @@ class CreateStep:
             chapter_text = f"{chapters}, {len(made)} narrated already"
         else:
             chapter_text = chapters
-        if kokoro:
-            sound = f"Speed {speed:.2f}"
-        else:
-            sound = (f"Exaggeration {self.exaggeration.get():.2f} · pacing {self.cfg_weight.get():.2f} · "
-                     f"temperature {self.temperature.get():.2f}")
+        sound = f"Speed {speed:.2f}"
         sound += f" · paragraph pause {self.paragraph_pause.get():.2f} s · heading pause {self.title_pause.get():.2f} s"
         values = {
             "Book": title + (f" · {author}" if author else ""),
             "Chapters": chapter_text,
-            "Narrator": f"{narrator} · {self.engine}",
+            "Narrator": narrator,
             "Sound": sound,
-            "Characters": characters + ("" if kokoro else " (character voices need Kokoro)"),
+            "Characters": characters,
         }
         for name, value in values.items():
             self.summary_rows[name].configure(text=shorten(value, 120))
-        left = count - len(made) if has_book else 0
-        if has_book and not left:
-            estimate = "Every chapter is narrated, so this only takes a moment."
-        elif kokoro:
-            estimate = "Kokoro takes about a minute per chapter. Finished chapters are kept if you stop."
-        else:
-            estimate = "Chatterbox takes about an hour per chapter. Finished chapters are kept if you stop."
-        self.estimate_text.configure(text=estimate)
+        saved = paths.label(library.planned_output(folder, title)) if has_book else paths.out_label()
+        self.save_to_value.configure(text=shorten(saved, 120))
+        self.estimate_text.configure(text=self.estimate_words(plan, made, has_book, count, speed))
         self.refresh_gentle()
+
+    @staticmethod
+    def estimate_words(plan, made, has_book, count, speed):
+        """The Create step's estimate: how long the audiobook is, how long narrating takes, and the disk space."""
+        if not has_book:
+            return "Choose a book to see how long it will take."
+        if not plan:
+            return "Kokoro takes about a minute per chapter. Finished chapters are kept if you stop."
+        needs = estimate.plan(plan, made, speed, book_settings.gentle())
+        length = f"About {estimate.short_time(needs['audio'])} of audio."
+        if len(made) >= count:
+            return (f"{length} Every chapter is narrated, so only building the file is left: about "
+                    f"{estimate.short_time(needs['finish'])}.")
+        return (f"{length} Narrating and building the file take about {estimate.short_time(needs['total'])}, "
+                f"and need {estimate.size(needs['work'] + needs['out'])} of free space.")
 
     def refresh_gentle(self, event=None):
         if book_settings.gentle():
@@ -237,16 +254,21 @@ class CreateStep:
     def begin_creating(self, args, titles, voice_label):
         self.creating_title.configure(text=f"Chapter 1 of {len(titles)}")
         self.run_title = args.title
+        self.run_gentle = bool(args.gentle)
         self.chapters_ready = 0  # chapters finished so far, narrated now or made earlier
         self.chapter_minutes = []  # minutes each newly narrated chapter took, for the time left
         # The ring covers narrating and then building the file, so 100% means the audiobook is ready to play.
         # finish_share is the part of the ring kept for building; it is set once the run says how much it narrates.
         self.finish_share, self.finish_started = None, None
         self.narrate = (0, 0)  # chapters narrated, of those that need narrating
+        # Characters narrated of those to narrate, reported after each paragraph, and where the timing starts:
+        # (time, characters) at the first paragraph, so loading the voice doesn't count as narrating.
+        self.text, self.text_from = None, None
         self.finish_steps = ("level", "build", "mp3") if args.mp3 else ("level", "build")
         for row in self.chapter_rows.winfo_children():
             row.destroy()
         self.chapters = []
+        self.narrating_in = None  # the number of the chapter being narrated, for the banner if the run stops
         for i, title in enumerate(titles):
             if i:
                 ctk.CTkFrame(self.chapter_rows, fg_color=LINE, height=1, corner_radius=0).grid(row=2 * i - 1, column=0,
@@ -271,15 +293,10 @@ class CreateStep:
 
         for row in self.summary.winfo_children():
             row.destroy()
-        rows = [("Engine", args.engine.title()), ("Voice", voice_label)]
-        if args.engine == "kokoro":
-            rows.append(("Speed", f"{args.speed:.2f}"))
-            cast = args.cast or {}
-            count = len(cast.get("voices", {})) if cast.get("enabled") else 0
-            rows.append(("Characters", f"{count} with their own voice" if count else "One voice"))
-        else:
-            rows += [("Exaggeration", f"{args.exaggeration:.2f}"), ("Pacing", f"{args.cfg_weight:.2f}"),
-                     ("Temperature", f"{args.temperature:.2f}")]
+        rows = [("Voice", voice_label), ("Speed", f"{args.speed:.2f}")]
+        cast = args.cast or {}
+        count = len(cast.get("voices", {})) if cast.get("enabled") else 0
+        rows.append(("Characters", f"{count} with their own voice" if count else "One voice"))
         rows += [("Paragraph pause", f"{args.paragraph_pause:.2f} s"), ("Heading pause", f"{args.title_pause:.2f} s")]
         for i, (name, value) in enumerate(rows):
             label(self.summary, name, 13, TEXT2).grid(row=i, column=0, sticky="w", pady=4)
@@ -292,16 +309,23 @@ class CreateStep:
         self.gentle_notice_text.configure(text="Resting for a minute to keep the computer cool." if resting else GENTLE_ON)
 
     def chapter_state(self, i, state, details=None):
+        if not 0 <= i < len(self.chapters):  # never expected (the run narrates the files listed); not worth a crash
+            return
         row = self.chapters[i]
         if state == "done":
+            if self.narrating_in == i + 1:
+                self.narrating_in = None
             details = details or {}
             if "took" in details:
                 self.chapter_minutes.append(details["took"])
+                with suppress(OSError):  # learn how fast this computer narrates, for the next estimate
+                    estimate.remember_chapter(details.get("audio", 0), details["took"], self.run_gentle)
             text = ("Already made" if details.get("kept") else
                     f"Done · {details['audio']:.1f} min of audio" if "audio" in details else "Done")
             row["status"].configure(text=text, text_color=GREEN, font=F(12, "bold"))
             row["frame"].configure(fg_color="transparent")
         else:  # active
+            self.narrating_in = i + 1
             row["status"].configure(text="Narrating…", text_color=AMBER, font=F(12, "bold"))
             row["frame"].configure(fg_color=AMBER_SOFT)
 
@@ -317,15 +341,42 @@ class CreateStep:
         if done < total:
             self.creating_title.configure(text=f"Chapter {done + 1} of {total}")
             narrated, todo = self.narrate
-            if self.chapter_minutes:
-                left = sum(self.chapter_minutes) / len(self.chapter_minutes) * max(todo - narrated, 1)
-                sub = f"About {round(left)} minute{'s' if round(left) != 1 else ''} left" if left >= 1.5 else "Almost done"
-            else:
+            finish = getattr(self, "run_finish", 0)  # levelling and building come after the last chapter
+            left = self.text_left(finish)  # from how fast the paragraphs are going, once there's enough to go on
+            if left is None and self.chapter_minutes:
+                left = sum(self.chapter_minutes) / len(self.chapter_minutes) * max(todo - narrated, 1) + finish
+            elif left is None:  # nothing narrated yet this run: the estimate from the book's words
+                left = getattr(self, "run_estimate", None)
+            if left is None:
                 sub = "Working out how long it will take…"
+            else:
+                sub = f"About {estimate.short_time(left)} left" if left >= 1.5 else "Almost done"
             self.creating_sub.configure(text=f"{shorten(self.run_title, 40)} · {sub}")
         elif self.finish_started is None:
             self.creating_title.configure(text="Building the audiobook")
             self.creating_sub.configure(text=f"{shorten(self.run_title, 40)} · All {total} chapters narrated")
+
+    def text_left(self, finish):
+        """Minutes left, from how fast paragraphs have gone so far this run; None until there is enough to go on."""
+        if self.text is None or self.text_from is None:
+            return None
+        (done, total), (started, first) = self.text, self.text_from
+        elapsed = time.monotonic() - started
+        if elapsed < 20 or done <= first:
+            return None
+        return elapsed / (done - first) * (total - done) / 60 + finish
+
+    def text_progress(self, done, total, details):
+        """After each paragraph: move the ring by the text narrated, and say how far the chapter has got."""
+        if self.text_from is None:
+            self.text_from = (time.monotonic(), done)
+        self.text = (done, total)
+        if self.finish_share is not None:
+            self.show_ring((1 - self.finish_share) * (done / total if total else 1))
+        i = details.get("chapter", 0) - 1
+        if 0 <= i < len(self.chapters) and details.get("share", 1) < 1:
+            self.chapters[i]["status"].configure(text=f"Narrating… {int(100 * details['share'])}%")
+        self.set_progress(self.chapters_ready)
 
     def chapter_done(self, i, details):
         self.chapters_ready = i
@@ -345,13 +396,20 @@ class CreateStep:
                       f"file {min(done + 1, total)} of {total}")
             self.creating_sub.configure(text=f"{shorten(self.run_title, 40)} · {amount} · only the first time")
             return
+        if stage == "voice":  # loading the voice model before the first paragraph, which can take a minute
+            if done:
+                self.set_progress(self.chapters_ready)
+            else:
+                self.creating_sub.configure(text=f"{shorten(self.run_title, 40)} · Getting the voice ready…")
+            return
         if stage == "narrate":
             self.narrate = (done, total)
             if self.finish_share is None:
                 # Building the file takes about as long as narrating a chapter or two. With nothing to narrate
                 # (an MP3 export, or every chapter already made), building is the whole job.
                 self.finish_share = min(max(1 / (total + 1), 0.05), 0.25) if total else 1.0
-            self.show_ring((1 - self.finish_share) * (done / total if total else 0))
+            if self.text is None:  # once paragraphs report in, they move the ring (see text_progress)
+                self.show_ring((1 - self.finish_share) * (done / total if total else 0))
             return
         if self.finish_share is None or stage not in self.finish_steps:
             return
@@ -369,7 +427,11 @@ class CreateStep:
             title, what = "Exporting the MP3s", f"Chapter {min(done + 1, total)} of {total}"
         self.creating_title.configure(text=title)
         elapsed = time.monotonic() - self.finish_started
-        if finished >= 0.05 and elapsed >= 10:
+        if finished < 0.05 or elapsed < 10:  # too early to time it: the estimate from the book's length
+            left = getattr(self, "run_finish", 0) - elapsed / 60
+            if left >= 1.5:
+                what += f" · about {estimate.short_time(left)} left"
+        else:
             left = elapsed / finished * (1 - finished) / 60
             what += f" · about {round(left)} minute{'s' if round(left) != 1 else ''} left" if left >= 1.5 else " · almost done"
         self.creating_sub.configure(text=f"{shorten(self.run_title, 40)} · {what}")
@@ -390,29 +452,32 @@ class CreateStep:
         file_box.pack(fill="x", pady=(18, 16))
         file_box.grid_columnconfigure(0, weight=1)
         names = ctk.CTkFrame(file_box, fg_color="transparent")
-        names.grid(row=0, column=0, sticky="w", padx=16, pady=12)
+        names.grid(row=0, column=0, rowspan=2, sticky="w", padx=16, pady=12)
         self.done_file = label(names, "", 12, TEXT, "bold", family=MONO)
         self.done_file.pack(anchor="w")
-        label(names, f"Saved in {shorten(paths.out_label(), 44)} · opens in Books", 12, TEXT3).pack(anchor="w")
-        self.reveal_btn = ctk.CTkButton(file_box, text=REVEAL_LABEL, command=lambda: library.reveal(self.output),
-                                        width=10, height=30, fg_color="transparent", hover_color=HOVER,
-                                        text_color=AMBER, font=F(13, "bold"))
-        self.reveal_btn.grid(row=0, column=1, padx=(8, 10))
+        self.done_where = label(names, "", 12, TEXT3)  # the folder the file is really in (see show_finished)
+        self.done_where.pack(anchor="w")
+        link = dict(width=10, height=26, fg_color="transparent", hover_color=HOVER, text_color=AMBER, font=F(13, "bold"),
+                    anchor="e")
+        self.reveal_btn = ctk.CTkButton(file_box, text=REVEAL_LABEL, command=lambda: library.reveal(self.output), **link)
+        self.reveal_btn.grid(row=0, column=1, sticky="e", padx=(8, 10), pady=(8, 0))
+        # A copy somewhere else (a USB stick, iCloud Drive) without changing the audiobooks folder.
+        self.copy_btn = ctk.CTkButton(file_box, text="Save a copy…", command=self.save_copy, **link)
+        self.copy_btn.grid(row=1, column=1, sticky="e", padx=(8, 10), pady=(0, 8))
         actions = ctk.CTkFrame(text, fg_color="transparent")
         actions.pack(anchor="w")
         self.done_play = button(actions, "▶  Play", self.play_output, "primary", height=48, width=120,
                                 font=F(15, "bold"))
         self.done_play.pack(side="left", padx=(0, 10))
+        button(actions, desktop.OPEN_AUDIOBOOK, lambda: desktop.open_audiobook(self.output), "secondary", height=48,
+               width=150, font=F(14, "bold")).pack(side="left")
         # One MP3 per chapter, in the format audiobook stores ask for; reuses the finished chapters, so it's quick.
         self.mp3_btn = button(actions, "Export MP3s", lambda: self.start(sample=False, mp3=True), "secondary", height=48,
                               width=140, font=F(14, "bold"))
         self.mp3_btn.pack(side="left")
 
     def show_done(self, args, out, count):
-        if args.engine == "kokoro":
-            voice = " blended with ".join(voice_info(v.strip())[0] for v in args.voice.split(","))
-        else:
-            voice = f"the voice in {Path(args.ref).name}" if args.ref else "Chatterbox's built-in voice"
+        voice = " blended with ".join(voice_info(v.strip())[0] for v in args.voice.split(","))
         chapters = f"{count} chapter{'s' if count != 1 else ''}"
         self.show_finished(out, f"{chapters}, read by {voice}.", args.title, args.author, args.cover)
 
@@ -421,12 +486,19 @@ class CreateStep:
         self.output = out
         self.mp3_btn.pack(side="left", padx=(10, 0)) if chapters else self.mp3_btn.pack_forget()
         self.done_file.configure(text=shorten(Path(out).name, 40))
+        self.done_where.configure(text=f"Saved in {shorten(paths.label(Path(out).parent), 44)}")
+        self.copy_btn.configure(text="Save a copy…", state="normal")
         self.done_sub.configure(text=sub)
         cover = self.cover
         cover.delete("all")
+        image = None
         if cover_path:
+            try:  # the cover may have been moved, deleted or replaced since: then the drawn cover is shown instead
+                image = ImageOps.contain(open_picture(cover_path), (260, 260))
+            except Exception:
+                pass
+        if image:
             # Show the cover that was embedded, fitted inside the same 260 x 260 square.
-            image = ImageOps.contain(Image.open(cover_path).convert("RGB"), (260, 260))
             self.cover_photo = ImageTk.PhotoImage(image)  # keep a reference or Tk drops the image
             cover.create_image(130, 130, image=self.cover_photo)
             self.show_view("done")
@@ -437,3 +509,70 @@ class CreateStep:
         if author != "Unknown":
             cover.create_text(28, 232, text=author.upper(), anchor="sw", width=204, fill="#C9BBA5", font=F(11))
         self.show_view("done")
+
+    # ----- where audiobooks are saved
+
+    def default_out_text(self):
+        """The button that goes back to the default audiobooks folder."""
+        return "Use the Music folder" if paths.DEFAULT_OUT.is_absolute() else "Use the out folder"
+
+    def choose_out_folder(self, parent=None):
+        """Ask for a new audiobooks folder (Save to on the Create step, Settings, the folder problem banner).
+        Returns True when it changed."""
+        parent = parent or self
+        start = paths.OUT if paths.OUT.is_dir() else Path.home()
+        chosen = filedialog.askdirectory(parent=parent, title="Choose the audiobooks folder", initialdir=str(start),
+                                         mustexist=True)
+        if not chosen:
+            return False
+        problem = paths.out_problem(chosen)
+        if problem:
+            messagebox.showerror("Choose another folder", problem, parent=parent)
+            return False
+        paths.choose_out(chosen)
+        self.out_changed()
+        return True
+
+    def use_default_out(self):
+        paths.choose_out(None)
+        self.out_changed()
+
+    def out_changed(self):
+        self._append(f"New audiobooks are saved in {paths.out_label()}.")
+        self.refresh_summary()
+        if self.settings_window and self.settings_window.winfo_exists():
+            self.settings_window.refresh_saving()
+
+    def save_copy(self):
+        """Copy the finished audiobook to a place the user picks, leaving the audiobooks folder as it is."""
+        source = Path(self.output)
+        target = filedialog.asksaveasfilename(parent=self, title="Save a copy of the audiobook", initialfile=source.name,
+                                              defaultextension=source.suffix,
+                                              filetypes=[("Audiobook", f"*{source.suffix}")])
+        if not target or Path(target).resolve() == source.resolve():
+            return
+        self.copy_btn.configure(text="Copying…", state="disabled")
+        done = []
+
+        def work():  # a long book is a few hundred MB, and a USB stick can be slow
+            try:
+                shutil.copyfile(source, target)
+                done.append(None)
+            except OSError as e:
+                done.append(e)
+
+        def check():
+            if not done:
+                self.after(200, check)
+                return
+            if done[0] is None:
+                self._append(f"Saved a copy in {paths.label(target)}")
+                self.copy_btn.configure(text="Copy saved ✓", state="normal")
+            else:
+                with suppress(OSError):
+                    Path(target).unlink(missing_ok=True)  # never leave half a copy behind
+                self.notify(f"Couldn't save the copy: {done[0].strerror or done[0]}")
+                self.copy_btn.configure(text="Save a copy…", state="normal")
+
+        threading.Thread(target=work, daemon=True).start()
+        self.after(200, check)

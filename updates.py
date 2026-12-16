@@ -37,7 +37,8 @@ def latest(releases):
     releases count, because the first public versions are betas."""
     best = None
     for release in releases:
-        if release.get("draft") or not parse(release.get("tag_name", "")):
+        # GitHub can send "tag_name": null, which counts as no version rather than failing the check.
+        if not isinstance(release, dict) or release.get("draft") or not parse(release.get("tag_name") or ""):
             continue
         if best is None or newer(release["tag_name"], best["tag_name"]):
             best = release

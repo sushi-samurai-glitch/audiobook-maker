@@ -1,10 +1,11 @@
 """The voice models the app downloads from Hugging Face: what they are, whether they're here, and fetching them.
 
-Kokoro, Chatterbox and Whisper (the skipped-word check) each download on first use into Hugging Face's cache
-folder. This module lets the app fetch them all ahead of time with a progress bar, say how much room they take,
-and delete them. Nothing here is imported until it's needed, so the app opens without huggingface_hub loaded."""
+Kokoro's model and voices download on first use into Hugging Face's cache folder. This module lets the app fetch
+them all ahead of time with a progress bar, say how much room they take, and delete them. Nothing here is imported until it's needed, so the app opens without huggingface_hub loaded."""
+import os
 import shutil
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,19 +29,71 @@ def kokoro_files(voices=KOKORO_VOICES):
 PACKS = {
     "kokoro": Pack("kokoro", "Kokoro voices", "hexgrad/Kokoro-82M", kokoro_files(), "about 330 MB",
                    f"All {len(KOKORO_VOICES)} Kokoro voices, so each one works offline."),
-    # The files ChatterboxTTS.from_pretrained fetches (chatterbox-tts 0.1.7).
-    "chatterbox": Pack("chatterbox", "Chatterbox", "ResembleAI/chatterbox",
-                       ("ve.safetensors", "t3_cfg.safetensors", "s3gen.safetensors", "tokenizer.json", "conds.pt"),
-                       "about 3 GB", "The expressive voice and voice cloning."),
-    # What faster-whisper's download_model fetches for "small.en" (see checker.WHISPER_MODEL).
-    "whisper": Pack("whisper", "Skipped-word check", "Systran/faster-whisper-small.en",
-                    ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"), "about 480 MB",
-                    "Whisper, which listens back to Chatterbox for skipped words."),
 }
+
+def hub_cache():
+    """Hugging Face's cache folder, worked out the way huggingface_hub does, without importing it (so it's instant)."""
+    for name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+        if os.environ.get(name):
+            return Path(os.environ[name]).expanduser()
+    if os.environ.get("HF_HOME"):
+        return Path(os.environ["HF_HOME"]).expanduser() / "hub"
+    base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return Path(base).expanduser() / "huggingface" / "hub"
+
+
+def on_disk(pack, files=None, cache=None):
+    """Whether every one of the pack's files (or `files`) is already in the cache. Only looks at files on disk:
+    nothing is loaded, nothing goes online, and huggingface_hub isn't imported, so it takes milliseconds."""
+    snapshots = repo_folder(pack, cache or hub_cache()) / "snapshots"
+    try:
+        revisions = [d for d in snapshots.iterdir() if d.is_dir()]
+    except OSError:
+        return False
+    wanted = files or pack.files
+    # A snapshot links each file to its blob; a broken link (a deleted blob) doesn't count as there.
+    return any(all((revision / f).is_file() for f in wanted) for revision in revisions)
+
+
+def scan(cache=None):
+    """{pack key: on disk?} for each pack (just Kokoro now). Kokoro counts as there with its model; each of its
+    voices is a small file that downloads the first time that voice is used."""
+    kokoro = PACKS["kokoro"].files[:2]  # config.json and the model
+    return {key: on_disk(pack, kokoro if key == "kokoro" else None, cache) for key, pack in PACKS.items()}
+
+
+def needs_download(needed, cache=None):
+    """Whether any of {pack key: files} (what a run needs, see audiobook.LazyVoice.needed_files) is missing."""
+    try:
+        return any(not on_disk(PACKS[key], files, cache) for key, files in needed.items())
+    except Exception:  # can't tell: say it may download rather than say nothing
+        return True
 
 
 class Cancelled(Exception):
     """Downloading was stopped with the cancel event; files already finished are kept."""
+
+
+# The threads fetching a file. After a cancel, fetch() returns at once but the file being fetched finishes in the
+# background; until it does, nothing may delete the cache or start fetching again.
+_workers = set()
+_workers_lock = threading.Lock()
+
+
+def busy():
+    """Whether a file is still being fetched (possibly for a download that was cancelled)."""
+    with _workers_lock:
+        return any(t.is_alive() for t in _workers)
+
+
+def wait_idle(timeout=None):
+    """Wait up to timeout seconds (None: as long as it takes) for files still being fetched; True once none are."""
+    with _workers_lock:
+        workers = list(_workers)
+    end = None if timeout is None else time.monotonic() + timeout
+    for worker in workers:
+        worker.join(None if end is None else max(0.0, end - time.monotonic()))
+    return not busy()
 
 
 def cache_dir():
@@ -74,8 +127,12 @@ def size_on_disk(pack, cache=None):
 
 
 def delete(pack, cache=None):
-    """Delete the pack from the cache. It downloads again the next time it's used."""
+    """Delete the pack from the cache. It downloads again the next time it's used.
+    Returns False, deleting nothing, while a file is still being fetched (see busy())."""
+    if busy():
+        return False
     shutil.rmtree(repo_folder(pack, cache), ignore_errors=True)
+    return True
 
 
 def human(size):
@@ -107,12 +164,17 @@ def fetch(keys, progress=None, cancel=None, files=None):
     so it must only hand the numbers on (to a queue), never touch the window. The bytes reported never go down.
     files, if given, is {key: [filenames]} to fetch only those (a run needs only the voices it uses).
     Raises Cancelled soon after cancel (a threading.Event) is set; the file being fetched then finishes quietly in
-    the background unless the app quits first (a cut-off file downloads again next time). The download errors of huggingface_hub otherwise pass through."""
+    the background unless the app quits first (a cut-off file downloads again next time), and busy() stays True
+    until it has. A fetch started meanwhile first waits for it. The download errors of huggingface_hub otherwise
+    pass through."""
     from huggingface_hub import hf_hub_download
     from tqdm.std import tqdm as _tqdm
 
     cancel = cancel or threading.Event()
     progress = progress or (lambda done, total, name: None)
+    while not wait_idle(0.2):  # a cancelled download's last file is still coming in: let it finish first
+        if cancel.is_set():
+            raise Cancelled()
     todo = [(PACKS[k], f) for k in keys for f in missing(PACKS[k], files=(files or {}).get(k))]
     if not todo:
         return
@@ -128,10 +190,11 @@ def fetch(keys, progress=None, cancel=None, files=None):
     state = {"done": 0, "file": None, "name": "", "bars": [], "sent": 0}
 
     def report(value):
+        # Under the lock, so two threads can't hand their numbers on in the wrong order (progress only queues them).
         with lock:
             value = max(value, state["sent"])
             state["sent"] = value
-        progress(value, total, state["name"])
+            progress(value, total, state["name"])
 
     class Bar(_tqdm):
         """huggingface_hub reports each file's bytes to this; tqdm itself stays silent."""
@@ -170,8 +233,13 @@ def fetch(keys, progress=None, cancel=None, files=None):
                 hf_hub_download(repo, filename, tqdm_class=Bar)
             except BaseException as e:  # handed to the waiting thread below
                 outcome["error"] = e
+            finally:
+                with _workers_lock:
+                    _workers.discard(threading.current_thread())
 
         worker = threading.Thread(target=work, daemon=True)
+        with _workers_lock:
+            _workers.add(worker)
         worker.start()
         while worker.is_alive():
             worker.join(0.2)

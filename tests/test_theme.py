@@ -4,7 +4,7 @@ import pytest
 import theme
 
 BACKGROUNDS = ["BG", "PANE", "CARD", "RAISED", "HOVER", "AMBER_SOFT", "RED_SOFT"]
-TEXT_COLOURS = ["TEXT", "TEXT2", "TEXT3", "LABEL", "AMBER", "BLUE", "GREEN", "RED", "RED_TEXT"]
+TEXT_COLOURS = ["TEXT", "TEXT2", "TEXT3", "LABEL", "AMBER", "GREEN", "RED", "RED_TEXT"]
 
 
 def luminance(colour):

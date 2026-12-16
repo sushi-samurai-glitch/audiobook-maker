@@ -65,3 +65,10 @@ def test_a_found_version_stops_showing_once_installed(monkeypatch):
     updates.check(lambda: [release("v0.9.2")])
     monkeypatch.setattr(updates.version, "VERSION", "0.9.2")
     assert updates.known() is None
+
+
+def test_a_release_without_a_tag_is_skipped():
+    """2026-11-26: GitHub's "tag_name": null raised AttributeError, and the whole check counted as failed."""
+    releases = [{"tag_name": None, "draft": False}, {"tag_name": "v99.0", "html_url": "https://x/99"}]
+    assert updates.latest(releases) == ("99.0", "https://x/99")
+    assert updates.latest([{"tag_name": None}]) is None

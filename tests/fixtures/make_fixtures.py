@@ -2,6 +2,7 @@
 
 Needs reportlab and python-docx (uv pip install --python .venv/bin/python reportlab python-docx). Run from the
 project folder: .venv/bin/python tests/fixtures/make_fixtures.py"""
+import textwrap
 import zipfile
 from pathlib import Path
 
@@ -135,8 +136,109 @@ def novel():
         story, onFirstPage=decorate, onLaterPages=decorate)
 
 
+def hyphens():
+    """A PDF whose lines end in hyphens: words broken to fit ("narr-" "ation") and words that have their own hyphen
+    ("third-to-" "last"), which must keep it."""
+    from reportlab.lib.pagesizes import A5
+    from reportlab.pdfgen import canvas
+
+    lines = ["Chapter One",
+             "She was the third-to-",
+             "last person off the wagon, and the narr-",
+             "ation slowed while the well-",
+             "known driver, a self-",
+             "aware man, counted the bags. The hills were grey-",
+             "green under the rain, the same grey-green as the",
+             "river, and an old Anglo-",
+             "Saxon church stood on the far bank, its stones all",
+             "crooked. Nobody went there any more, not since",
+             "the bridge went down in the floods. They walked",
+             "on in silence for a long time without a single word."]
+    c = canvas.Canvas(str(HERE / "hyphens.pdf"), pagesize=A5)
+    c.setFont("Helvetica", 10)
+    for n, line in enumerate(lines):
+        c.drawString(40, 540 - n * 14 - (14 if n else 0), line)
+    c.save()
+
+
+def spaced():
+    """A PDF that places each word on its own with no space characters, and one that places each letter, like some
+    typesetting programs do: words must be told apart by the space between them."""
+    from reportlab.lib.pagesizes import A5
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(HERE / "spaced.pdf"), pagesize=A5)
+    c.setFont("Helvetica-Bold", 13)
+    c.drawString(40, 540, "Chapter One")
+    y = 510
+    size = 10
+    c.setFont("Helvetica", size)
+    for paragraph, by_letter in ((CHAPTERS[0][1][0], False), (CHAPTERS[0][1][1], True)):
+        for line in textwrap.wrap(paragraph, 45):
+            x = 40
+            for word in line.split():
+                for piece in (word if by_letter else [word]):
+                    c.drawString(x, y, piece)
+                    x += stringWidth(piece, "Helvetica", size)
+                x += stringWidth(" ", "Helvetica", size)
+            y -= size * 1.4
+        y -= 12
+    c.save()
+
+
+def columns():
+    """A page in two columns under a title across both: read the left column, then the right one."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(HERE / "columns.pdf"), pagesize=A4)
+    c.setFont("Helvetica-Bold", 14)
+    c.drawString(60, 780, "Chapter One: The Gate, told in two columns")
+    c.setFont("Helvetica", 10)
+    for left, paragraph in ((60, CHAPTERS[0][1][0] + " " + CHAPTERS[1][1][0]),
+                            (310, CHAPTERS[0][1][1] + " " + CHAPTERS[1][1][1])):
+        y = 750
+        for line in textwrap.wrap(paragraph, 44):
+            c.drawString(left, y, line)
+            y -= 14
+    c.drawString(280, 40, "1")
+    c.save()
+
+
+def alternating():
+    """A book with the title over left pages and the chapter over right pages, as printed books often do: the chapter
+    header must not start a new chapter on every right page."""
+    from reportlab.lib.pagesizes import A5
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(HERE / "alternating.pdf"), pagesize=A5)
+    page = 0
+    for n, (title, paras) in enumerate(CHAPTERS, 1):
+        for part in range(5):  # five pages a chapter
+            page += 1
+            c.setFont("Helvetica", 8)
+            c.drawString(40, 570, "THE GATE" if page % 2 == 0 else f"Chapter {n}: {title.split(': ')[1]}")
+            c.drawString(200, 20, str(page))
+            y = 540
+            if part == 0:
+                c.setFont("Helvetica-Bold", 13)
+                c.drawString(40, y, title)
+                y -= 28
+            c.setFont("Helvetica", 10)
+            for line in textwrap.wrap(paras[part % 2], 58):
+                c.drawString(40, y, line)
+                y -= 14
+            c.showPage()
+    c.save()
+
+
 if __name__ == "__main__":
     epub()
     docx()
     pdf()
     novel()
+    hyphens()
+    spaced()
+    columns()
+    alternating()

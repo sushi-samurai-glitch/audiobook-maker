@@ -1,6 +1,8 @@
 """Tests for tools.py, version.py and awake.py: finding FFmpeg, bug-report details and keeping the computer awake."""
 import subprocess
 import sys
+
+import pytest
 from pathlib import Path
 
 import awake
@@ -26,10 +28,44 @@ def test_a_bundled_copy_wins(monkeypatch, tmp_path):
 
 def test_run_hides_the_console_window_on_windows(monkeypatch):
     seen = {}
-    monkeypatch.setattr(tools.subprocess, "run", lambda args, **kw: seen.update(kw))
+
+    class FakeProc:
+        returncode = 0
+
+        def __init__(self, args, **kw):
+            seen.update(kw)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def communicate(self, input=None, timeout=None):
+            return None, None
+
+    monkeypatch.setattr(tools.subprocess, "Popen", FakeProc)
     monkeypatch.setattr(tools, "NO_WINDOW", {"creationflags": 0x08000000})
     tools.run(["ffmpeg", "-version"], check=True)
-    assert seen == {"creationflags": 0x08000000, "check": True}
+    assert seen == {"creationflags": 0x08000000, "stdin": None}
+
+
+def test_a_cancelled_run_stops_the_program(tmp_path):
+    import threading
+    import time
+
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    started = time.monotonic()
+    with pytest.raises(tools.Stopped):
+        tools.run([sys.executable, "-c", "import time; time.sleep(30)"], cancel=cancel)
+    assert time.monotonic() - started < 5
+
+
+def test_stop_all_ends_programs_still_running():
+    proc = tools.popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    tools.stop_all()
+    assert proc.wait(timeout=5) != 0
 
 
 def test_details_name_the_version_and_hide_the_home_folder(monkeypatch):

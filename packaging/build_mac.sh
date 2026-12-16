@@ -2,7 +2,6 @@
 # Build Audiobook Maker.app and a .dmg for Apple silicon Macs.
 #   packaging/build_mac.sh            build, check, and make the .dmg in dist-build/
 #   SKIP_NARRATE=1 packaging/build_mac.sh      skip the Kokoro narration check
-#   CHECK_CHATTERBOX=1 packaging/build_mac.sh  also narrate a sentence with Chatterbox (model must be downloaded)
 # Needs: an Apple silicon Mac, uv (https://docs.astral.sh/uv/), curl and the internet. Nothing is installed
 # outside dist-build/ and packaging/bin/.
 set -euo pipefail
@@ -57,7 +56,6 @@ APP="$OUT/dist/Audiobook Maker.app"
 
 echo "== Self-check of the built app"
 CHECK=(--self-check)
-[ -n "${CHECK_CHATTERBOX:-}" ] && CHECK+=(--chatterbox)  # slow: needs Chatterbox's 3 GB model downloaded already
 if [ -z "${SKIP_NARRATE:-}" ]; then
     CHECK+=(--narrate)
     # The narration check runs offline, so fetch Kokoro's model and one voice first if they aren't here yet.
@@ -70,12 +68,22 @@ STAGE="$OUT/dmg"
 rm -rf "$STAGE" && mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-cp packaging/first-launch.txt "$STAGE/If it won't open.txt"
-cp LICENSE "$STAGE/LICENSE.txt"
-cp THIRD-PARTY-NOTICES.md "$STAGE/THIRD-PARTY-NOTICES.md"
+"$PY" packaging/make_dmg_background.py "$OUT/dmg-background"
+mkdir "$STAGE/.background"
+tiffutil -cathidpicheck "$OUT/dmg-background/background.png" "$OUT/dmg-background/background@2x.png" \
+    -out "$STAGE/.background/background.tiff"
 DMG="$OUT/Audiobook-Maker-$VERSION-mac-arm64.dmg"
-rm -f "$DMG"
-hdiutil create -volname "Audiobook Maker" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+RW="$OUT/rw.dmg"
+rm -f "$DMG" "$RW"
+# A writable image first, so Finder can save the window's layout in it, then the compressed one.
+hdiutil create -volname "Audiobook Maker" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$RW"
+MOUNT="$(hdiutil attach "$RW" -readwrite -noverify -noautoopen | awk -F'\t' '/\/Volumes\//{print $NF}')"
+# The layout only changes how the window looks, so a Finder that won't cooperate doesn't stop the build.
+osascript packaging/dmg_layout.applescript "$MOUNT" || echo "!! Couldn't lay out the .dmg window; it shows plain icons"
+sync
+hdiutil detach "$MOUNT"
+hdiutil convert "$RW" -format UDZO -o "$DMG"
+rm -f "$RW"
 du -h "$APP" | tail -1
 ls -lh "$DMG"
 echo "== Done: $DMG"

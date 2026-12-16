@@ -1,6 +1,8 @@
 """Tests for book_settings.py: saving and loading each book's settings. No GUI needed."""
 import json
 
+import pytest
+
 import book_settings
 from book_settings import BOOK_FILE, clean, load_book, save_book
 
@@ -10,9 +12,8 @@ VOICES = ["am_michael", "bm_george", "af_heart"]
 def test_round_trip(tmp_path):
     cover = tmp_path / "cover.jpg"
     cover.write_bytes(b"jpg")
-    settings = {"engine": "Kokoro", "voice_a": "bm_george", "voice_b": "af_heart", "clip": None, "speed": 0.9,
-                "exaggeration": 0.5, "cfg_weight": 0.3, "temperature": 0.6, "paragraph_pause": 0.8,
-                "title_pause": 1.5, "title": "The Night Watch", "author": "A. Writer", "cover": str(cover), "check": False}
+    settings = {"voice_a": "bm_george", "voice_b": "af_heart", "speed": 0.9, "paragraph_pause": 0.8,
+                "title_pause": 1.5, "title": "The Night Watch", "author": "A. Writer", "cover": str(cover)}
     save_book(tmp_path, settings)
     assert load_book(tmp_path, VOICES) == (settings, [])
 
@@ -35,8 +36,8 @@ def test_unknown_values_are_dropped():
 
 
 def test_numbers_are_clamped_and_rounded():
-    settings, _ = clean({"speed": 9, "temperature": 0.0, "paragraph_pause": 0.6000000001}, VOICES)
-    assert settings["speed"] == 2.0 and settings["temperature"] == 0.3 and settings["paragraph_pause"] == 0.6
+    settings, _ = clean({"speed": 9, "title_pause": -1, "paragraph_pause": 0.6000000001}, VOICES)
+    assert settings["speed"] == 2.0 and settings["title_pause"] == 0.0 and settings["paragraph_pause"] == 0.6
 
 
 def test_blend_voice_must_differ_from_main_voice():
@@ -44,10 +45,10 @@ def test_blend_voice_must_differ_from_main_voice():
     assert clean({"voice_a": "am_michael", "voice_b": "zz_nobody"}, VOICES)[0]["voice_b"] is None
 
 
-def test_missing_files_are_reported(tmp_path):
-    settings, problems = clean({"clip": str(tmp_path / "gone.wav"), "cover": str(tmp_path / "gone.jpg")}, VOICES)
-    assert settings["clip"] is None and settings["cover"] is None
-    assert len(problems) == 2 and "gone.wav" in problems[0]
+def test_missing_cover_is_reported(tmp_path):
+    settings, problems = clean({"cover": str(tmp_path / "gone.jpg")}, VOICES)
+    assert settings["cover"] is None
+    assert len(problems) == 1 and "gone.jpg" in problems[0]
 
 
 def test_saved_file_is_readable_json(tmp_path):
@@ -150,3 +151,69 @@ def test_chapter_text_in_any_common_encoding(tmp_path):
     for name, data in files.items():
         (tmp_path / name).write_bytes(data)
         assert book_settings.read_text(tmp_path / name) == text, name
+
+
+def test_the_apps_own_txt_files_are_never_chapters(tmp_path):
+    for name in ("01.md", "02.txt", "pronunciations.txt", "who said what.txt", "Who Said What.txt"):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    assert [f.name for f in book_settings.chapter_files(tmp_path)] == ["01.md", "02.txt"]
+
+
+def test_chapters_are_read_in_number_order(tmp_path):
+    for n in (1, 2, 10, 11, 9):
+        (tmp_path / f"Chapter {n}.md").write_text("# Hi")
+    assert [f.name for f in book_settings.chapter_files(tmp_path)] == [
+        "Chapter 1.md", "Chapter 2.md", "Chapter 9.md", "Chapter 10.md", "Chapter 11.md"]
+
+
+def test_padded_and_lettered_names_keep_their_order(tmp_path):
+    for name in ("02 - b.md", "01 - a.md", "10 - c.md", "Epilogue.md", "appendix.md"):
+        (tmp_path / name).write_text("# Hi")
+    assert [f.name for f in book_settings.chapter_files(tmp_path)] == [
+        "01 - a.md", "02 - b.md", "10 - c.md", "appendix.md", "Epilogue.md"]
+
+
+def test_ticking_and_unticking_a_chapter(tmp_path):
+    for name in ("Chapter 1.md", "Chapter 2.md", "Chapter 3.md"):
+        (tmp_path / name).write_text("# Hi\n\nText.")
+    book_settings.set_skipped(tmp_path, "Chapter 2.md", True)
+    assert [f.name for f in book_settings.chapter_files(tmp_path)] == ["Chapter 1.md", "Chapter 3.md"]
+    book_settings.set_skipped(tmp_path, "Chapter 2.md", True)  # twice is the same as once
+    assert book_settings.read_json(tmp_path / book_settings.BOOK_FILE)["skip"] == ["Chapter 2.md"]
+    book_settings.save_book(tmp_path, {"title": "Kept"})
+    book_settings.set_skipped(tmp_path, "Chapter 2.md", False)
+    assert len(book_settings.chapter_files(tmp_path)) == 3
+    assert book_settings.read_json(tmp_path / book_settings.BOOK_FILE) == {"title": "Kept"}
+
+
+def test_the_cover_is_copied_into_the_chapters_folder_and_made_smaller(tmp_path):
+    from PIL import Image
+
+    original = tmp_path / "Downloads" / "huge.png"
+    original.parent.mkdir()
+    Image.new("RGBA", (3000, 2000), (200, 100, 50, 255)).save(original)
+    folder = tmp_path / "book"
+    folder.mkdir()
+    copy = book_settings.keep_cover(folder, original)
+    assert copy == folder / "cover.jpg"
+    with Image.open(copy) as image:
+        assert image.format == "JPEG" and image.size == (2400, 1600)
+    assert book_settings.keep_cover(folder, copy) == copy  # already the book's own copy
+    assert not list(folder.glob("*.part*"))
+    assert not book_settings.is_chapter(copy)
+
+
+@pytest.mark.parametrize("encoding", ["utf-32", "utf-32-le", "utf-32-be", "utf-16-le", "utf-16-be"])
+def test_utf32_and_utf16_with_a_mark(tmp_path, encoding):
+    text = "# Chapter One\n\n“Café,” she said — naïve. 😀\n"
+    mark = {"utf-32-le": b"\xff\xfe\x00\x00", "utf-32-be": b"\x00\x00\xfe\xff", "utf-16-le": b"\xff\xfe",
+            "utf-16-be": b"\xfe\xff"}.get(encoding, b"")
+    (tmp_path / "c.md").write_bytes(mark + text.encode(encoding))
+    assert book_settings.read_text(tmp_path / "c.md") == text  # no NUL characters from reading UTF-32 as UTF-16
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-32"])
+def test_cut_off_utf16_or_utf32_still_reads(tmp_path, encoding):
+    (tmp_path / "c.md").write_bytes("Hello there".encode(encoding)[:-1])
+    text = book_settings.read_text(tmp_path / "c.md")
+    assert text.startswith("Hello ther") and text.endswith("�")

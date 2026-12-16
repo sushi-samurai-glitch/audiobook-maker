@@ -45,6 +45,10 @@ def chapter_at(chapters, seconds):
 
 
 class Player:
+    """Plays one file at a time. The window calls load/play/pause/seek/set_speed; a thread per play feeds the sound
+    card. Every value both use is read and changed under one lock, and each play has its own stop event: once a
+    play is stopped, its thread can no longer change anything, even if it is slow to end."""
+
     def __init__(self):
         self.path = None
         self.duration, self.chapters = 0.0, []
@@ -53,90 +57,132 @@ class Player:
         self.error = None  # set by the playing thread if the sound card or ffmpeg fails
         self._start = 0.0  # file position where the current play began
         self._frames = 0  # frames played since then
+        self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread = None
         self._proc = None
 
     def load(self, path, position=0.0):
         self.pause()
-        self.path = str(path)
-        self.duration, self.chapters = probe(path)
-        self.error = None
-        self._start = self._clamp(position)
+        duration, chapters = probe(path)
+        with self._lock:
+            self.path = str(path)
+            self.duration, self.chapters = duration, chapters
+            self.error = None
+            self._start = self._clamp(position)
 
     @property
     def position(self):
-        if self.playing:
-            return min(self._start + self._frames / RATE * self.speed, self.duration)
-        return self._start
+        with self._lock:
+            if self.playing:
+                return min(self._start + self._frames / RATE * self.speed, self.duration)
+            return self._start
 
     def play(self):
-        if self.playing or not self.path:
-            return
-        if self._start >= self.duration - 0.5:
-            self._start = 0.0  # at the end: start over
-        self._frames = 0
-        self._stop = threading.Event()
-        self.playing = True
-        self._thread = threading.Thread(target=self._run, args=(self._stop, self._start, self.speed), daemon=True)
-        self._thread.start()
+        with self._lock:
+            if self.playing or not self.path:
+                return
+            if self._start >= self.duration - 0.5:
+                self._start = 0.0  # at the end: start over
+            self._frames = 0
+            self._proc = None
+            self._stop = threading.Event()
+            self.playing = True
+            self._thread = threading.Thread(target=self._run, args=(self._stop, self.path, self._start, self.speed),
+                                            daemon=True)
+            self._thread.start()
 
     def pause(self):
-        if not self.playing:
-            return
-        position = self.position
-        self._stop.set()
-        if self._proc:
-            self._proc.kill()
-        self._thread.join(timeout=2)
-        self.playing = False
-        self._start = position
+        with self._lock:
+            if not self.playing:
+                return
+            position = self.position
+            self._stop.set()  # from here on that play's thread changes nothing
+            proc, thread = self._proc, self._thread
+            self._proc = None
+            self.playing = False
+            self._start = position
+        # A play still starting ffmpeg sees the stop as soon as ffmpeg is running, and ends it itself.
+        if proc:
+            proc.kill()  # its pipe then runs dry, so a read waiting on it returns
+        if thread:
+            thread.join(timeout=2)
 
     def seek(self, seconds):
-        was_playing = self.playing
+        with self._lock:
+            was_playing = self.playing
         self.pause()
-        self._start = self._clamp(seconds)
+        with self._lock:
+            self._start = self._clamp(seconds)
         if was_playing:
             self.play()
 
     def set_speed(self, speed):
-        was_playing = self.playing
+        with self._lock:
+            was_playing = self.playing
         self.pause()
-        self.speed = speed
+        with self._lock:
+            self.speed = speed
         if was_playing:
             self.play()
 
     def _clamp(self, seconds):
         return max(0.0, min(float(seconds), self.duration))
 
-    def _run(self, stop, start, speed):
+    def _fail(self, stop, error):
+        """This play couldn't start or carry on: stay paused where it got to (unless it was already stopped)."""
+        with self._lock:
+            if stop.is_set():
+                return
+            self.error = error
+            self._start = self.position
+            self.playing = False
+
+    def _run(self, stop, path, start, speed):
         if sd is None:
-            self.error = "No audio output: no sound device, or the PortAudio library is missing"
-            self.playing = False
-            return
+            return self._fail(stop, "No audio output: no sound device, or the PortAudio library is missing")
         if not tools.find("ffmpeg"):
-            self.error = tools.MISSING_FFMPEG
-            self.playing = False
-            return
-        proc = tools.popen(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", self.path, "-vn",
-                            "-af", f"atempo={speed}", "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"],
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self._proc = proc
+            return self._fail(stop, tools.MISSING_FFMPEG)
         try:
-            with sd.RawOutputStream(samplerate=RATE, channels=2, dtype="int16") as stream:
-                while not stop.is_set():
-                    data = proc.stdout.read(CHUNK * 4)  # 2 channels x 2 bytes
-                    if not data:
-                        break
-                    stream.write(data)
-                    self._frames += len(data) // 4
-                if stop.is_set():
-                    stream.abort()  # drop what's queued so pausing is instant
-        except Exception as e:  # no sound device, ffmpeg missing, unreadable file
-            self.error = str(e)
+            proc = tools.popen(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", path, "-vn",
+                                "-af", f"atempo={speed}", "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as e:  # ffmpeg went missing or can't be started
+            return self._fail(stop, str(e))
+        with self._lock:
+            stopped = stop.is_set()  # paused while ffmpeg was starting: pause() had no ffmpeg to end
+            if not stopped:
+                self._proc = proc
+        error, finished = None, False
+        try:
+            if not stopped:
+                with sd.RawOutputStream(samplerate=RATE, channels=2, dtype="int16") as stream:
+                    while not stop.is_set():
+                        data = proc.stdout.read(CHUNK * 4)  # 2 channels x 2 bytes
+                        if not data:
+                            finished = True
+                            break
+                        stream.write(data)
+                        with self._lock:
+                            if stop.is_set():
+                                break
+                            self._frames += len(data) // 4
+                    if stop.is_set():
+                        stream.abort()  # drop what's queued so pausing is instant
+        except Exception as e:  # no sound device, unreadable file
+            error = str(e)
         finally:
             proc.kill()
             proc.wait()
-            if not stop.is_set():  # reached the end (or failed): stay paused there
-                self._start = self.duration if self.error is None else self.position
-                self.playing = False
+            if proc.stdout:
+                proc.stdout.close()
+            with self._lock:
+                if self._proc is proc:
+                    self._proc = None
+        if error:
+            self._fail(stop, error)
+        elif finished:
+            with self._lock:
+                if not stop.is_set():  # reached the end: stay paused there
+                    self._start = self.duration
+                    self.playing = False
