@@ -56,8 +56,28 @@ def test_custom_pauses_are_used():
     assert md_to_paragraphs("# H\n\nText.", paragraph_pause=0.3, title_pause=2.0) == [("H.", 2.0), ("Text.", 0.3)]
 
 
-def test_test_chapter_parses():
-    md = (Path(__file__).parent.parent / "test_chapters" / "01-arrival.md").read_text(encoding="utf-8")
+SAMPLE_CHAPTER = """# Chapter One: The Arrival
+
+The train pulled into the station just after **midnight**. Mara stepped onto the platform, her breath clouding in \
+the *cold* air. She checked the [map](https://example.com/map.png) her brother had sent her, then folded it away.
+
+![station](station.jpg)
+
+"You're late," said a voice behind her. She turned, and for a long moment neither of them spoke.
+
+```python
+print("this should not be read")
+```
+
+---
+
+- The suitcase was heavy.
+- The night was long.
+"""
+
+
+def test_sample_chapter_parses():
+    md = SAMPLE_CHAPTER
     paragraphs = md_to_paragraphs(md)
     texts = [text for text, _ in paragraphs]
     assert texts[0] == "Chapter One: The Arrival."

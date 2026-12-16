@@ -14,7 +14,7 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 ```
 
 The tests don't download voice models or narrate, so they run in a few seconds. If you change narration, also make
-a short audiobook from `test_chapters/` with Kokoro and listen to it.
+a short audiobook from a couple of chapters of your own with Kokoro and listen to it.
 
 - Keep pull requests to one change, and say in the description what it fixes and how you checked it.
 - Text in the app talks to people who aren't technical: plain words, full sentences, no jargon.
