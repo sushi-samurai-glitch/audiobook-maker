@@ -1,4 +1,4 @@
-"""The Delete dialog for a book, and naming the voice previews shown in the library."""
+"""The Delete dialogs for a book and for a recorded voice clip, and naming the voice previews shown in the library."""
 from pathlib import Path
 
 import customtkinter as ctk
@@ -57,12 +57,10 @@ class DeleteDialog(ctk.CTkToplevel):
 
 
 def preview_name(path):
-    """'Kokoro · Michael', 'Kokoro · Lewis + Michael' or 'Chatterbox · narrator' for a file in samples/."""
+    """'Kokoro · Michael' or 'Kokoro · Lewis + Michael' for a file in samples/."""
     engine, _, voice = Path(path).stem.partition("-")
     if engine == "kokoro":
         return "Kokoro · " + " + ".join(v.strip()[3:].title() for v in voice.split(","))
-    if engine == "chatterbox":
-        return "Chatterbox · " + ("built-in voice" if voice == "default" else voice)
     return Path(path).stem
 
 

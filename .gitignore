@@ -23,7 +23,7 @@ audiobook-settings.json
 .claude/settings.local.json
 .DS_Store
 
-# Voice clips recorded in the app (your own voice)
+# Local audio clips
 voices/
 
 # Building the Mac app (packaging/build_mac.sh)

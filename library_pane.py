@@ -5,6 +5,7 @@ import webbrowser
 import customtkinter as ctk
 
 import library
+from icons import HIT, icon
 from gui_common import REVEAL_LABEL
 from delete_windows import length, preview_files, preview_name
 from theme import (AMBER, AMBER_LINE, AMBER_SOFT, CARD, FIELD_LINE, FOOTER, LINE, TEXT, TEXT2, TEXT3, F, button, entry,
@@ -58,9 +59,9 @@ class LibraryPane(ctk.CTkFrame):
                                         corner_radius=8, fg_color=AMBER_SOFT, hover_color=AMBER_LINE,
                                         text_color=AMBER, font=F(13, "bold"))
         self.update_url = None
-        self.settings_btn = self.pane_button(bottom, "Settings", app.show_settings)
+        self.settings_btn = self.pane_button(bottom, "Settings", "settings", app.show_settings)
         self.settings_btn.grid(row=1, column=0, sticky="ew")
-        self.help_btn = self.pane_button(bottom, "Help", app.show_help)
+        self.help_btn = self.pane_button(bottom, "Help", "help", app.show_help)
         self.help_btn.grid(row=2, column=0, sticky="ew")
 
     def show_update(self, found):
@@ -76,9 +77,11 @@ class LibraryPane(ctk.CTkFrame):
         if self.update_url:
             webbrowser.open(self.update_url)
 
-    def pane_button(self, parent, text, command):
-        return ctk.CTkButton(parent, text=text, command=command, anchor="w", height=34, corner_radius=8,
-                             fg_color="transparent", hover_color=HOVER, text_color=TEXT2, font=F(13, "bold"))
+    def pane_button(self, parent, text, icon_name, command):
+        """A Settings or Help row: a 20 point icon and its name, 40 points tall so it's easy to hit."""
+        return ctk.CTkButton(parent, text=text, image=icon(icon_name, TEXT2), compound="left", command=command,
+                             anchor="w", height=HIT, width=HIT, corner_radius=8, fg_color="transparent",
+                             hover_color=HOVER, text_color=TEXT2, font=F(13, "bold"))
 
     def toggle(self, auto=False):
         """Open or close the pane. auto: the window's width did it, so widening the window opens it again."""
@@ -90,8 +93,8 @@ class LibraryPane(ctk.CTkFrame):
             self.list.grid_remove()
             self.toggle_btn.configure(text="›")
             self.new_btn.configure(text="＋", anchor="center")
-            self.settings_btn.configure(text="⚙", anchor="center")
-            self.help_btn.configure(text="?", anchor="center")
+            self.settings_btn.configure(text="", anchor="center")
+            self.help_btn.configure(text="", anchor="center")
             self.update_btn.configure(text="↑", anchor="center")
         else:
             self.configure(width=WIDTH)
@@ -109,6 +112,7 @@ class LibraryPane(ctk.CTkFrame):
     def refresh(self):
         for widget in self.list.winfo_children():
             widget.destroy()
+        self.statuses = {}
         pinned, recent, archived = library.sections(library.load())
         if pinned:
             self.heading("PINNED")
@@ -134,6 +138,13 @@ class LibraryPane(ctk.CTkFrame):
             if self.show_archived:
                 for book in archived:
                     self.row(book)
+
+    def refresh_status(self, key):
+        """Update one book's line under its name (its chapter count) without building the list again."""
+        status, pin = getattr(self, "statuses", {}).get(key, (None, ""))
+        book = next((b for b in library.load() if library.key(b) == key), None)
+        if status and book and status.winfo_exists():
+            status.configure(text=pin + library.status(book))
 
     def fold(self, text, open_, command):
         """A section heading that shows or hides the rows under it."""
@@ -202,13 +213,15 @@ class LibraryPane(ctk.CTkFrame):
             name.bind("<Return>", lambda e: self.finish_rename(key, name.get()))
             name.bind("<Escape>", lambda e: self.finish_rename(key, None))
             name.bind("<FocusOut>", lambda e: self.finish_rename(key, name.get()))
-            name.after(10, lambda: (name.focus_set(), name.select_range(0, "end")))
+            # Escape (or a refresh) within those 10 ms destroys the entry first.
+            name.after(10, lambda: name.winfo_exists() and (name.focus_set(), name.select_range(0, "end")))
         else:
             name = label(frame, shorten(library.display_name(book), 26), 13, TEXT, "bold" if current else "normal", anchor="w")
             name.grid(row=0, column=0, sticky="ew", padx=(10, 4), pady=(7, 0))
         pin = "📌 " if book["pinned"] and book["archived"] else ""
         status = label(frame, pin + library.status(book), 11, TEXT3, anchor="w")
         status.grid(row=1, column=0, sticky="ew", padx=(10, 4), pady=(0, 7))
+        self.statuses[key] = (status, pin)
         dots = ctk.CTkButton(frame, text="⋯", width=30, height=30, corner_radius=8, fg_color="transparent",
                              hover_color=CARD, text_color=TEXT2, font=F(16, "bold"))
         dots.configure(command=lambda: self.menu(book, dots))

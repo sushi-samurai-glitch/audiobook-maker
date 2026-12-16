@@ -1,9 +1,11 @@
 """Desktop app for audiobook.py: pick a chapters folder, a voice and its settings, then preview or build the .m4b."""
 import os
 
-os.environ.setdefault("TQDM_DISABLE", "1")  # Chatterbox's progress bars would fill app.log, which no one watches
+os.environ.setdefault("TQDM_DISABLE", "1")  # download progress bars would fill app.log, which no one watches
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")  # no usage reports to Hugging Face: the app doesn't track anyone
+import contextlib
 import queue
+import re
 import sys
 import threading
 import tkinter
@@ -12,15 +14,20 @@ from tkinter import Canvas, messagebox
 
 import customtkinter as ctk
 
+import audiobook
 import book_settings
 from awake import KeepAwake
 import desktop
+import downloads
+import icons
 import library
 import paths
+import recovery
+import tools
 import updates
 from book_step import BookStep
 from create_step import CreateStep
-from gui_common import HOW_IT_WORKS, KOKORO, STEP_KEYS, STEPS, shorten
+from gui_common import HOW_IT_WORKS, STEP_KEYS, STEPS, shorten
 from help_window import HelpWindow
 from library_actions import LibraryActions
 from library_pane import CONTENT_MIN_WIDTH, MIN_HEIGHT, NARROW
@@ -28,7 +35,7 @@ from library_pane import WIDTH as LIBRARY_WIDTH
 from library_pane import LibraryPane
 from player_bar import PlayerBar
 from runner import Runner
-from settings_window import SettingsWindow
+from settings_window import NARRATION_CACHE, SettingsWindow
 from sound_step import SoundStep
 from theme import (
     AMBER,
@@ -72,9 +79,7 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
 
         self.folder = ""
         self.current_book = None  # library key of the book shown: its chapters folder, or an .m4b found in out/
-        self.engine = KOKORO
         self.voice_a, self.voice_b, self.slot = "am_michael", None, "a"  # slot: which one a voice click sets
-        self.clip = None  # path of the Chatterbox voice clip; None means the built-in voice
         self.cover_path = None  # cover image embedded in the .m4b; None means no cover
         self.cast = {"enabled": False, "dialogue": None, "voices": {}}  # character voices; see CastWindow
         self.cast_window = None
@@ -87,8 +92,7 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         self.previewing = None  # the voice whose card play button is making a preview
         self.fresh_previews = {}  # previews made since the app opened, by preview_key, so play can replay them
         self.pending_preview = None
-        self.redo_buttons, self.redo_key, self.polls = [], None, 0
-        self.redo_pending = (None, 0.0)  # settings that changed, and when: Redo is checked once they stay put
+        self.plan_key, self.plan = None, ([], set())  # the Create step's last look at the book (see book_plan)
         self.importing = False
         self.view = "setup"
         self.cancel = threading.Event()
@@ -96,6 +100,16 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         # Tk timers created from the worker thread never fire on macOS, so the worker posts
         # messages here and the main thread polls for them.
         self.messages = queue.Queue()
+        # Which voice models are already on disk: a quick look at the cache files, nothing loaded, nothing online.
+        # Download notes are shown only for what's really missing.
+        self.models = downloads.scan()
+        for folder in {paths.OUT, paths.DEFAULT_OUT}:  # half-built audiobooks from a run that was quit mid-build
+            audiobook.remove_leftovers(folder)
+        # Half-written paragraphs and chapters from a run that was stopped by a crash or a forced quit. Done on a
+        # thread, since build/ can hold many files; each run waits for it first (see Runner.work).
+        self.tidy = threading.Thread(target=recovery.remove_part_files, args=(NARRATION_CACHE,), daemon=True)
+        self.tidy.start()
+        self.banner_on_close = None  # called when the banner's × is clicked (see close_banner)
 
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.body.grid(row=1, column=1, sticky="nsew", padx=36, pady=(28, 20))
@@ -110,17 +124,21 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         self.build_footer()
         self.library = LibraryPane(self, self)
         self.library.grid(row=0, column=0, rowspan=5, sticky="ns")
+        self.restore_window()
         self.bind("<Configure>", self.fit_library, add="+")
+        self.bind("<Configure>", lambda e: self.log_open and e.widget is self and self.fit_log(), add="+")
         self.player_bar = PlayerBar(self, self)  # shown by show_player once something plays
 
         self.refresh_cast()
         self.bind("<FocusIn>", self.refresh_pronunciations, add="+")  # pick up edits saved in the text editor
         self.bind("<FocusIn>", self.refresh_gentle, add="+")  # Settings also calls refresh_gentle as soon as the switch flips
-        self.set_engine(KOKORO)
+        self.set_preview("idle")
         self.show_view("setup")
         self.refresh_voices()
-        # Reopen the last book, with the voice and settings it was saved with.
-        start_folder = book_settings.last_folder()
+        # Reopen the last book, with the voice and settings it was saved with; or the audiobook that was being made
+        # when the app closed, so it can carry on.
+        unfinished = recovery.unfinished()
+        start_folder = unfinished["folder"] if unfinished else book_settings.last_folder()
         first_launch = "last_folder" not in book_settings.app_state()  # not after deleting every book
         if not start_folder and first_launch and Path("chapters").is_dir():
             start_folder = str(Path("chapters").resolve())
@@ -128,17 +146,72 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
             self.set_folder(start_folder)
         self.step = "create" if self.folder and self.book_has_settings else "book"
         self.show_view("setup")  # the first launch screen when no book is open
+        if unfinished:
+            self.show_unfinished(unfinished)
         library.discover()
         self.library.refresh()
         self.protocol("WM_DELETE_WINDOW", self.quit_app)
         self.createcommand("::tk::mac::Quit", self.quit_app)  # ⌘Q and Quit in the menu
         if sys.platform == "darwin":
             self.createcommand("::tk::mac::ShowPreferences", self.show_settings)  # ⌘, and Settings… in the app menu
+            self.build_menu()
         else:
             self.bind_all("<Control-comma>", lambda e: self.show_settings())
         self.bind_shortcuts()
         self.poll()
         self.after(3000, self.check_for_updates)
+
+    def build_menu(self):
+        """The Mac menu bar: the app menu with About, File (New Book, Open…), Window and Help. Without it the
+        toolkit's own default menus show, which look unfinished."""
+        bar = tkinter.Menu(self)
+        app_menu = tkinter.Menu(bar, name="apple", tearoff=0)  # the menu named after the app
+        app_menu.add_command(label="About Audiobook Maker", command=self.show_about)
+        app_menu.add_separator()
+        bar.add_cascade(menu=app_menu)
+        file_menu = tkinter.Menu(bar, tearoff=0)
+        file_menu.add_command(label="New Book", accelerator="Command-N", command=self.new_book)
+        file_menu.add_command(label="Open…", accelerator="Command-O", command=self.choose_files)
+        bar.add_cascade(label="File", menu=file_menu)
+        bar.add_cascade(label="Window", menu=tkinter.Menu(bar, name="window", tearoff=0))  # filled in by macOS
+        help_menu = tkinter.Menu(bar, name="help", tearoff=0)
+        help_menu.add_command(label="Audiobook Maker Help", accelerator="Command-/", command=self.show_help)
+        bar.add_cascade(label="Help", menu=help_menu)
+        self.createcommand("::tk::mac::ShowHelp", self.show_help)
+        tkinter.Tk.configure(self, menu=bar)
+
+    def show_about(self):
+        import version
+
+        messagebox.showinfo("About Audiobook Maker", f"Audiobook Maker {version.VERSION}",
+                            detail=f"{version.COPYRIGHT}.\n{version.LICENSE_NOTE}\n\nNo account and no tracking. "
+                                   "Your books never leave this computer.", parent=self)
+
+    WINDOW_KEY = "window"  # in app_state.json: the window's size and place, and whether the library pane was closed
+
+    def restore_window(self):
+        """Open the window as it was left: same size and place (if that still fits on a screen), library pane closed
+        if it was closed."""
+        saved = book_settings.app_state().get(self.WINDOW_KEY)
+        if not isinstance(saved, dict):
+            return
+        match = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", str(saved.get("geometry")))
+        if match:
+            width, height, x, y = map(int, match.groups())
+            # The size is saved in points (geometry() takes the display scaling off), the screen is measured in pixels.
+            screen_w, screen_h = self.winfo_screenwidth(), self.winfo_screenheight()
+            scale = self._apply_window_scaling(1000) / 1000  # it rounds down to whole pixels
+            if (width * scale <= screen_w and height * scale <= screen_h and 0 <= x < screen_w - 100
+                    and 0 <= y < screen_h - 100):
+                self.geometry(f"{width}x{height}+{x}+{y}")
+        if saved.get("library_closed") is True and not self.library.collapsed:
+            self.library.toggle()
+
+    def remember_window(self):
+        with contextlib.suppress(Exception):  # never stop the app quitting
+            book_settings.update_state(**{self.WINDOW_KEY: {
+                "geometry": self.geometry(),  # CustomTkinter's geometry() gives the size without the display scaling
+                "library_closed": self.library.collapsed and not self.library.auto_collapsed}})
 
     def text_scale(self):
         """1.0, or more with Larger text on (Settings)."""
@@ -161,7 +234,14 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
 
         def setup_only(action):
             def run(event):
-                if self.view == "setup" and self.in_main_window(event):
+                if self.view == "setup" and self.shortcut_allowed(event):
+                    action()
+                return "break"
+            return run
+
+        def main_only(action):
+            def run(event):
+                if self.shortcut_allowed(event):
                     action()
                 return "break"
             return run
@@ -172,9 +252,10 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         for number, key in enumerate(STEP_KEYS, 1):
             self.bind_all(f"<{mod}-Key-{number}>", setup_only(lambda key=key: self.show_step(key)))
         self.bind_all(f"<{mod}-f>", setup_only(self.find_voice))
-        self.bind_all(f"<{mod}-n>", lambda e: (self.new_book(), "break")[1])
-        self.bind_all(f"<{mod}-l>", lambda e: (self.library.toggle(), "break")[1])
-        self.bind_all(f"<{mod}-slash>", lambda e: (self.show_help(), "break")[1])
+        self.bind_all(f"<{mod}-n>", main_only(self.new_book))
+        self.bind_all(f"<{mod}-o>", main_only(self.choose_files))
+        self.bind_all(f"<{mod}-l>", main_only(self.library.toggle))
+        self.bind_all(f"<{mod}-slash>", main_only(self.show_help))
         self.bind_all("<space>", self.space_pressed, add="+")
 
     def in_main_window(self, event):
@@ -184,15 +265,41 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         except (AttributeError, KeyError, tkinter.TclError):  # a menu, or a widget that has just been destroyed
             return False
 
+    def shortcut_allowed(self, event):
+        """Whether a shortcut pressed for this window may act: not from Settings, Help or another window, and not
+        while a window that must be answered first (like Delete) holds the keyboard and mouse."""
+        if not self.in_main_window(event):
+            return False
+        try:
+            grab = self.grab_current()
+        except (KeyError, tkinter.TclError):  # held by a widget Tk can't name: some other window
+            return False
+        return grab is None or grab.winfo_toplevel() is self
+
     def find_voice(self):
         self.show_step("voice")
         self.search.focus_set()
 
+    # Space keeps its own meaning on these (typing, ticking, pressing), so it doesn't play or pause there.
+    # CustomTkinter's widgets are drawn on a canvas inside a frame, so the widget a key reaches is a part of them.
+    SPACE_KEEPERS = (tkinter.Entry, tkinter.Text, tkinter.Button, tkinter.Checkbutton, tkinter.Radiobutton,
+                     tkinter.Listbox, tkinter.Spinbox, tkinter.Scale, ctk.CTkButton, ctk.CTkCheckBox, ctk.CTkSwitch,
+                     ctk.CTkRadioButton, ctk.CTkOptionMenu, ctk.CTkComboBox, ctk.CTkSegmentedButton, ctk.CTkSlider,
+                     ctk.CTkEntry, ctk.CTkTextbox)
+
+    def keeps_space(self, widget):
+        while widget is not None and widget is not self:
+            if isinstance(widget, self.SPACE_KEEPERS):
+                return True
+            widget = getattr(widget, "master", None)
+        return False
+
     def space_pressed(self, event):
-        """Space plays and pauses the player, unless the cursor is in a text field or on a button."""
-        if isinstance(event.widget, (tkinter.Entry, tkinter.Text, tkinter.Button)) or not self.player_bar.player.path:
+        """Space plays and pauses the player, unless the cursor is in a text field or on a button, tick box or
+        switch."""
+        if not self.player_bar.player.path or not self.shortcut_allowed(event):
             return None
-        if not self.in_main_window(event):
+        if isinstance(event.widget, str) or self.keeps_space(event.widget):  # str: a widget Tk can't name
             return None
         self.player_bar.toggle()
         return "break"
@@ -285,8 +392,8 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         self.welcome.grid_rowconfigure((0, 2), weight=1)
         inner = ctk.CTkFrame(self.welcome, fg_color="transparent", width=620)
         inner.grid(row=1, column=0)
-        icon = ctk.CTkLabel(inner, text="♫", width=72, height=72, corner_radius=18, fg_color=AMBER_SOFT,
-                            text_color=AMBER, font=F(34))
+        icon = ctk.CTkLabel(inner, text="", image=icons.icon("audiobook", AMBER, 40), width=72, height=72,
+                            corner_radius=18, fg_color=AMBER_SOFT)
         icon.pack(pady=(0, 24))
         label(inner, "Turn your book into an audiobook", 32, TEXT, "bold").pack()
         label(inner, "Natural voices, chapter markers and cover art. Everything runs on this computer, free.", 15,
@@ -305,8 +412,9 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
             label(box, number, 13, AMBER, "bold").pack(anchor="w", padx=14, pady=(12, 0))
             label(box, title, 13, TEXT, "bold").pack(anchor="w", padx=14)
             label(box, text, 13, TEXT3).pack(anchor="w", padx=14, pady=(0, 12))
-        label(inner, "Voices download once, the first time you use them. After that, no internet is needed.", 12,
-              TEXT3).pack(pady=(24, 0))
+        if not all(self.models.values()):
+            label(inner, "Voices download once, the first time you use them. After that, no internet is needed.", 12,
+                  TEXT3).pack(pady=(24, 0))
 
     def build_banner(self):
         """A problem with the last preview or audiobook, shown above the step instead of in a pop-up."""
@@ -321,11 +429,41 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         self.banner_text.grid(row=1, column=1, sticky="w", pady=(0, 14))
         actions = ctk.CTkFrame(self.banner, fg_color="transparent")
         actions.grid(row=0, column=2, rowspan=2, padx=14)
-        ctk.CTkButton(actions, text="Show details", command=self.toggle_log, width=110, height=32, corner_radius=8,
+        self.banner_extra = ctk.CTkFrame(actions, fg_color="transparent", width=0, height=0)  # see banner_actions
+        self.banner_details = ctk.CTkButton(actions, text="Show details", command=self.toggle_log, width=110, height=32, corner_radius=8,
                       fg_color="transparent", hover_color="#3A2321", border_width=1, border_color="#5A2C28",
-                      text_color=TEXT, font=F(12, "bold")).pack(side="left")
-        ctk.CTkButton(actions, text="×", command=self.banner.grid_remove, width=32, height=32, fg_color="transparent",
+                      text_color=TEXT, font=F(12, "bold"))
+        self.banner_details.pack(side="left")
+        ctk.CTkButton(actions, text="×", command=self.close_banner, width=32, height=32, fg_color="transparent",
                       hover_color="#3A2321", text_color=TEXT2, font=F(18)).pack(side="left", padx=(6, 0))
+
+    def close_banner(self):
+        self.banner.grid_remove()
+        on_close, self.banner_on_close = self.banner_on_close, None
+        if on_close:
+            with contextlib.suppress(OSError):
+                on_close()
+
+    def show_unfinished(self, run):
+        """The app closed while making an audiobook (see recovery.unfinished): say so, and offer to carry on."""
+        self.show_problem(f"The app closed while making {run['title']}. Everything narrated so far is kept, so it "
+                          "carries on from there.", title="Your last audiobook didn't finish",
+                          actions=[("Continue", lambda: self.start(sample=False))])
+        self.banner_on_close = recovery.run_ended  # closing the banner means no thanks: don't ask again
+
+    def banner_actions(self, actions):
+        """Put these (text, command) buttons in the banner, before Show details; the banner closes when one is clicked."""
+        for old in self.banner_extra.winfo_children():
+            old.destroy()
+        self.banner_text.configure(wraplength=440 if actions else 700)  # leave room for the buttons
+        if actions:
+            self.banner_extra.pack(side="left", before=self.banner_details)
+        else:
+            self.banner_extra.pack_forget()  # an empty frame would still take room
+        for text, command in actions:
+            ctk.CTkButton(self.banner_extra, text=text, command=lambda c=command: (self.banner.grid_remove(), c()),
+                          height=32, corner_radius=8, fg_color="transparent", hover_color="#3A2321", border_width=1,
+                          border_color="#5A2C28", text_color=TEXT, font=F(12, "bold")).pack(side="left", padx=(0, 6))
 
     def build_setup(self):
         self.setup = ctk.CTkFrame(self.body, fg_color="transparent")
@@ -333,7 +471,7 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         self.setup.grid_rowconfigure(1, weight=1)
         self.build_banner()
         self.previews = []  # the preview boxes on the Voice and Sound steps; set_preview updates both
-        self.extra_cards = []  # blending and character voices, shown only for Kokoro
+        self.extra_cards = []  # the blending and character voice cards
         self.pages = {}
         for key, build in (("book", self.build_book), ("voice", self.build_voice), ("sound", self.build_sound),
                            ("create", self.build_create)):
@@ -363,6 +501,8 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         self.refresh_summary()
         if key == "sound":
             self.after(50, self.draw_rhythm)
+        if key == "voice":
+            self.after(80, self.scroll_to_voice)
 
     def next_step(self):
         index = STEP_KEYS.index(self.step)
@@ -411,10 +551,18 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         """Open or close the log; show=True or False sets it instead of flipping it."""
         self.log_open = (not self.log_open) if show is None else show
         if self.log_open:
+            self.fit_log()
             self.log_frame.grid(row=3, column=1, sticky="ew")
         else:
             self.log_frame.grid_remove()
         self.log_btn.configure(text=("⌄  " if self.log_open else "›  ") + self.log_line)
+
+    LOG_HEIGHT, LOG_HEIGHT_SMALL = 180, 100  # the open log; smaller in a short window, so the step keeps its room
+
+    def fit_log(self, event=None):
+        height = self.LOG_HEIGHT if self._reverse_window_scaling(self.winfo_height()) >= 820 else self.LOG_HEIGHT_SMALL
+        if self.log_frame.cget("height") != height:
+            self.log_frame.configure(height=height)
 
     def show_view(self, view):
         if view == "setup" and not (self.folder and Path(self.folder).is_dir()):
@@ -457,6 +605,11 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
         if show and not self.log_open:
             self.toggle_log(True)
 
+    def reset_status(self):
+        """Back to Ready in the line at the bottom, so an old error doesn't stay there after moving on. The log keeps it."""
+        self.log_line = "Ready"
+        self.log_btn.configure(text=("⌄  " if self.log_open else "›  ") + self.log_line)
+
     def notify(self, message):
         """Log a problem and open the log, since it is hidden by default."""
         self._append(message, show=True)
@@ -467,7 +620,11 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
                 "paragraphs already narrated are kept, so Create audiobook carries on from there next time.",
                 icon="warning", default="no", parent=self):
             return
+        self.remember_window()
+        if self.running:  # quitting was the user's choice, so there is nothing to tell them at the next launch
+            self.end_run()
         self.cancel.set()
+        tools.stop_all()  # an FFmpeg building the file would otherwise carry on after the app has gone
         self.keep_awake.stop()
         self.player_bar.close()
         self.save_book()
@@ -488,13 +645,27 @@ if __name__ == "__main__":
         log.parent.mkdir(parents=True, exist_ok=True)
         paths.rotate_log(log)
         sys.stdout = sys.stderr = open(log, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        with contextlib.suppress(OSError, ValueError):  # and what libraries print themselves, like espeak-ng's errors
+            os.dup2(sys.stderr.fileno(), 1)
+            os.dup2(sys.stderr.fileno(), 2)
         import time
 
         import version
 
         print(f"--- Audiobook Maker {version.VERSION} started {time.strftime('%Y-%m-%d %H:%M')}")
-    paths.configure(Path(__file__).parent)  # where build/, samples/, voices/ and the audiobooks are kept
+    # A hard crash goes to the same place as everything else: app.log (kept open until the app quits), or the console.
+    recovery.record_hard_crashes(sys.stderr)
+    app = None
+
+    def report(message):
+        """An error no one caught, maybe on a background thread: shown in the log box by the main thread."""
+        if app is not None:
+            app.messages.put(("notice", message))
+
+    recovery.catch_errors(report)
+    paths.configure(Path(__file__).parent)  # where build/, samples/ and the audiobooks are kept
     ctk.set_appearance_mode("dark")
     if book_settings.larger_text():
         ctk.set_widget_scaling(book_settings.LARGER_TEXT)
-    App().mainloop()
+    app = App()
+    app.mainloop()

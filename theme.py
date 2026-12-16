@@ -1,4 +1,4 @@
-"""Colors, fonts and small widget helpers shared by the main window and the recording dialog."""
+"""Colors, fonts and small widget helpers shared by the app's windows."""
 import functools
 import sys
 
@@ -25,29 +25,25 @@ AMBER_HOVER = "#F7B857"
 AMBER_DARK = "#1B1303"  # text on amber
 AMBER_SOFT = "#2A2620"  # selected fill, notices
 AMBER_LINE = "#4A3A1E"
-BLUE = "#7BA7FF"
-BLUE_DARK = "#0D1A33"
-BLUE_SOFT = "#1D2433"
 GREEN = "#5FD39A"
 RED = "#FF6B5E"
 RED_SOFT = "#2A1B1A"
 RED_TEXT = "#FF8A7A"
-BADGE = RAISED
 TRACK = "#2E333C"       # slider and switch track
 KNOB = "#F4F1EA"        # slider and switch knob
 KNOB_HOVER = "#FFFFFF"
+PRIMARY_OFF = "#2E333C"  # a switched-off amber button
 
 MONO = "Menlo" if sys.platform == "darwin" else "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
 SERIF = "Georgia"
 
 BUTTONS = {
-    "primary": dict(fg_color=AMBER, hover_color=AMBER_HOVER, text_color=AMBER_DARK, border_width=0),
+    "primary": dict(fg_color=AMBER, hover_color=AMBER_HOVER, text_color=AMBER_DARK, text_color_disabled=DISABLED,
+                    border_width=0),
     "secondary": dict(fg_color=RAISED, hover_color="#2B3038", text_color=TEXT, border_width=1, border_color=FIELD_LINE),
     "ghost": dict(fg_color="transparent", hover_color=HOVER, text_color=TEXT, border_width=1, border_color=FIELD_LINE),
     "danger": dict(fg_color=RED, hover_color="#FF8277", text_color="#2A0A07", border_width=0),
 }
-SEGMENTS = dict(fg_color=CARD, selected_color=TRACK, selected_hover_color="#363C46", unselected_color=CARD,
-                unselected_hover_color=HOVER, text_color=TEXT, corner_radius=9)
 
 
 @functools.cache
@@ -60,10 +56,25 @@ def label(parent, text, size=13, color=TEXT, weight="normal", family=None, **kw)
     return ctk.CTkLabel(parent, text=text, text_color=color, font=F(size, weight, family), **kw)
 
 
+class PrimaryButton(ctk.CTkButton):
+    """An amber button that turns grey while it is switched off, so it never looks clickable when it isn't."""
+
+    def __init__(self, *args, **kwargs):
+        if kwargs.get("state") == "disabled":
+            kwargs["fg_color"] = PRIMARY_OFF
+        super().__init__(*args, **kwargs)
+
+    def configure(self, require_redraw=False, **kwargs):
+        if "state" in kwargs and "fg_color" not in kwargs:
+            kwargs["fg_color"] = PRIMARY_OFF if kwargs["state"] == "disabled" else AMBER
+        super().configure(require_redraw, **kwargs)
+
+
 def button(parent, text, command, kind="secondary", **kw):
     options = dict(height=40, corner_radius=10, font=F(13, "bold"), **BUTTONS[kind])
     options.update(kw)
-    return ctk.CTkButton(parent, text=text, command=command, **options)
+    make = PrimaryButton if kind == "primary" and options.get("fg_color") == AMBER else ctk.CTkButton
+    return make(parent, text=text, command=command, **options)
 
 
 def card(parent, **kw):

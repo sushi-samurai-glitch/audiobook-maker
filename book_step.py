@@ -2,20 +2,19 @@
 
 A part of the main window (gui.App); self is the App."""
 import threading
-import time
 import traceback
 from pathlib import Path
 from tkinter import filedialog
 
 import customtkinter as ctk
-from PIL import Image, ImageOps
+from PIL import ImageOps
 
 import audiobook
 import desktop
 import book_settings
 import library
-import run_settings
-from gui_common import COVER_HINT, KOKORO_VOICES, PRONUNCIATIONS_TEMPLATE, RECOMMENDED, shorten
+import paths
+from gui_common import COVER_HINT, KOKORO_VOICES, PRONUNCIATIONS_TEMPLATE, RECOMMENDED, open_picture, set_image, shorten
 from theme import AMBER, BG, CARD, CARD_LINE, GREEN, LABEL, MONO, RED, TEXT, TEXT2, TEXT3, F, button, card, entry, label
 
 
@@ -37,14 +36,18 @@ class BookStep:
         self.folder_name.pack(anchor="w")
         self.folder_parent = label(names, "", 12, TEXT3)
         self.folder_parent.pack(anchor="w")
-        button(box, "Browse…", self.pick_files, "secondary", width=96, height=36).grid(row=0, column=1, padx=(0, 14))
+        # After an import the app asks the user to check the chapter files, so the folder is a click away.
+        self.show_folder_btn = button(box, f"Show in {desktop.FILE_MANAGER}", self.show_folder, "ghost", height=36,
+                                      font=F(12, "bold"))
+        self.show_folder_btn.grid(row=0, column=1, padx=(0, 8))
+        button(box, "Browse…", self.pick_files, "secondary", width=96, height=36).grid(row=0, column=2, padx=(0, 14))
 
         status = ctk.CTkFrame(main, fg_color="transparent")
         status.grid(row=2, column=0, sticky="ew", pady=(18, 8))
         status.grid_columnconfigure(0, weight=1)
         self.chapter_status = label(status, "", 13, GREEN, "bold")
         self.chapter_status.grid(row=0, column=0, sticky="w")
-        label(status, "Read in this order", 12, TEXT3).grid(row=0, column=1, sticky="e")
+        label(status, "Read in this order · untick a chapter to skip it", 12, TEXT3).grid(row=0, column=1, sticky="e")
         self.chapter_list = ctk.CTkScrollableFrame(main, fg_color=CARD, border_color=CARD_LINE, border_width=1,
                                                    corner_radius=12, height=120)
         self.chapter_list.grid(row=3, column=0, sticky="nsew")
@@ -79,13 +82,16 @@ class BookStep:
         fields.grid(row=0, column=0, sticky="ew", padx=20, pady=20)
         label(fields, "Book details", 12, TEXT3, "bold").pack(anchor="w", pady=(0, 12))
         label(fields, "Title", 13, LABEL, "bold").pack(anchor="w")
-        self.book_title = entry(fields, placeholder_text="Defaults to the folder name")
-        self.book_title.pack(fill="x", pady=(6, 14))
+        self.book_title = entry(fields)
+        self.book_title.pack(fill="x", pady=(6, 2))
+        # A hint line rather than placeholder text, which CustomTkinter loses when a book loads.
+        label(fields, "If empty, the folder name is used.", 12, TEXT3).pack(anchor="w", pady=(0, 12))
         self.book_title.bind("<FocusOut>", lambda e: (self.save_book(), self.library.refresh(), self.refresh_summary()),
                              add="+")  # the library and the step bar show it
         label(fields, "Author", 13, LABEL, "bold").pack(anchor="w")
-        self.author = entry(fields, placeholder_text="Optional")
-        self.author.pack(fill="x", pady=(6, 14))
+        self.author = entry(fields)
+        self.author.pack(fill="x", pady=(6, 2))
+        label(fields, "Optional.", 12, TEXT3).pack(anchor="w", pady=(0, 12))
         self.author.bind("<FocusOut>", lambda e: self.save_book(), add="+")
         label(fields, "Cover", 13, LABEL, "bold").pack(anchor="w")
         cover_row = ctk.CTkFrame(fields, fg_color="transparent")
@@ -102,35 +108,29 @@ class BookStep:
         self.cover_name.pack(anchor="w")
 
     def set_folder(self, folder):
+        if self.folder != folder:
+            self.close_cast()  # it edits the book being left, so it's saved with that book just below
         if self.folder and self.folder != folder:
             self.save_book()  # keep the settings of the book being left
         self.folder = folder
+        if hasattr(self, "log_btn") and not self.running:
+            self.reset_status()  # another book: the last one's messages stay in the log
         if Path(folder).is_dir():
             book_settings.remember_folder(folder)
             self.current_book = library.add_folder(folder)
             self.load_book()
             if hasattr(self, "library"):  # not yet built while the last book reopens at launch
                 self.library.refresh()
+        else:  # nothing of the book left on screen is this one's
+            self.current_book = None
+            self.clear_details()
         path = Path(folder)
         self.folder_name.configure(text=shorten(path.name or folder, 60))
-        parent = str(path.parent).replace(str(Path.home()), "~")
+        parent = paths.label(path.parent)  # ~ only for a folder inside the home folder
         self.folder_parent.configure(text=parent if len(parent) <= 70 else "…" + parent[-69:])
+        self.show_folder_btn.configure(state="normal" if path.is_dir() else "disabled")
         files = book_settings.chapter_files(path) if path.is_dir() else []
-        for row in self.chapter_list.winfo_children():
-            row.destroy()
-        self.redo_buttons, self.redo_key = [], None  # shown by refresh_redo once a chapter has been made
-        for i, file in enumerate(files, 1):
-            row = ctk.CTkFrame(self.chapter_list, fg_color="transparent")
-            row.pack(fill="x")
-            label(row, f"{i:02d}", 11, TEXT3, family=MONO, width=24).pack(side="left", padx=(8, 10), pady=7)
-            try:
-                name = audiobook.chapter_title(book_settings.read_text(file), file)
-            except (OSError, UnicodeDecodeError):
-                name = file.stem
-            label(row, shorten(name, 64), 13, TEXT, "bold").pack(side="left")
-            # Narrates just this chapter again (a new take with Chatterbox), then rebuilds the .m4b.
-            self.redo_buttons.append(button(row, "Redo", lambda n=i: self.start(sample=False, redo={n}), "ghost",
-                                            width=56, height=28, font=F(12, "bold")))
+        self.list_chapters(path, files)
         self.no_chapters.grid_remove()
         self.chapter_list.grid()
         if not path.is_dir():
@@ -140,45 +140,89 @@ class BookStep:
             self.chapter_list.grid_remove()
             self.no_chapters.grid(row=3, column=0, sticky="new")
         else:
-            total = len(book_settings.all_chapter_files(path))
-            found = f"{len(files)} chapter{'s' if len(files) != 1 else ''}"
-            self.chapter_status.configure(text=f"✓  {found} found" if total == len(files) else
-                                          f"✓  {found} chosen, {total - len(files)} skipped", text_color=GREEN)
+            self.show_chapter_count(path, files)
         self.refresh_pronunciations()
 
-    def refresh_redo(self):
-        """Show Redo only on chapters already made with the current chapters, voice and settings.
+    def clear_details(self):
+        """Empty the title, author and cover, which belong to a book that is no longer open."""
+        for entry_ in (self.book_title, self.author):
+            entry_.delete(0, "end")
+        self.clear_cover()  # also shows the empty title in the step bar and summaries
 
-        Called from poll. The chapters are read again only when something that decides it has changed, and only
-        once it has stayed the same for a second, so dragging a slider doesn't re-read a long book at every step."""
-        if self.running or not self.redo_buttons:
-            return
-        args = self.render_args()
-        folder = Path(args.chapters)
-        try:
-            files = sorted((p.name, p.stat().st_mtime_ns) for p in folder.iterdir()
-                           if book_settings.is_chapter(p) or p.name == audiobook.PRONUNCIATIONS_FILE)
-            clip = Path(args.ref).stat().st_mtime_ns if args.ref else None
-        except OSError:
-            return
-        key = (run_settings.chapters_key(args), files, clip)
-        if key == self.redo_key:
-            return
-        if key != self.redo_pending[0]:
-            self.redo_pending = (key, time.monotonic())
-            return
-        if time.monotonic() - self.redo_pending[1] < 1.0:
-            return
-        self.redo_key = key
-        try:
-            made = audiobook.made_chapters(args)
-        except Exception:  # a half-saved chapter or missing clip: show no Redo rather than an error
-            made = set()
-        for i, redo in enumerate(self.redo_buttons, 1):
-            if i in made:
-                redo.pack(side="right", padx=(4, 8))
+    def list_chapters(self, folder, chosen):
+        """Every chapter file in the folder, in reading order, each with a tick box: unticked ones are skipped.
+        folder is None for no book."""
+        for row in self.chapter_list.winfo_children():
+            row.destroy()
+        self.chapter_ticks = []
+        for file in book_settings.all_chapter_files(folder) if folder is not None and folder.is_dir() else []:
+            row = ctk.CTkFrame(self.chapter_list, fg_color="transparent")
+            row.pack(fill="x")
+            tick = ctk.CTkCheckBox(row, text="", width=22, checkbox_width=18, checkbox_height=18, border_width=2,
+                                   corner_radius=5, fg_color=AMBER, hover_color=AMBER, border_color=TEXT3,
+                                   checkmark_color=BG, command=lambda f=file: self.tick_chapter(f))
+            tick.pack(side="left", padx=(10, 2), pady=7)
+            number = label(row, "", 11, TEXT3, family=MONO, width=24)
+            number.pack(side="left", padx=(0, 10))
+            try:
+                name = audiobook.chapter_title(book_settings.read_text(file), file)
+            except (OSError, UnicodeDecodeError):
+                name = file.stem
+            title = label(row, shorten(name, 64), 13, TEXT)
+            title.pack(side="left")
+            skipped = label(row, "Skipped", 12, TEXT3)
+            self.chapter_ticks.append([file, tick, number, title, skipped, None])
+        self.show_chosen(chosen)
+
+    def show_chosen(self, chosen):
+        """Tick, number and dim the listed chapters to match the chosen ones, without building the list again."""
+        chosen = {f.name for f in chosen}
+        number = 0
+        for row in self.chapter_ticks:
+            file, tick, number_label, title, skipped, shown = row
+            included = file.name in chosen
+            number += included
+            number_label.configure(text=f"{number:02d}" if included else "–")
+            tick.select() if included else tick.deselect()  # also undoes a click that was refused
+            if included == shown:
+                continue
+            row[5] = included
+            title.configure(text_color=TEXT if included else TEXT3, font=F(13, "bold" if included else "normal"))
+            if included:
+                skipped.pack_forget()
             else:
-                redo.pack_forget()
+                skipped.pack(side="right", padx=(4, 12))
+
+    def show_chapter_count(self, folder, files):
+        total = len(self.chapter_ticks)
+        found = f"{len(files)} chapter{'s' if len(files) != 1 else ''}"
+        self.chapter_status.configure(text=f"✓  {found} found" if total == len(files) else
+                                      f"✓  {found} chosen, {total - len(files)} skipped", text_color=GREEN)
+
+    def tick_chapter(self, file):
+        """Include or skip one chapter, from its tick box on the Book step. Only the ticks, numbers and counts change,
+        so the list isn't built again and the book isn't reloaded (that made each tick take a couple of seconds)."""
+        folder = Path(self.folder)
+        chosen = book_settings.chapter_files(folder)
+        skip = file in chosen
+        if skip and len(chosen) == 1:
+            self.notify("A book needs at least one chapter, so the last one can't be skipped.")
+        else:
+            try:
+                book_settings.set_skipped(folder, file.name, skip)
+            except OSError as e:
+                self.notify(f"Couldn't save the chosen chapters: {e}")
+            chosen = book_settings.chapter_files(folder)
+        self.show_chosen(chosen)
+        self.show_chapter_count(folder, chosen)
+        self.refresh_summary()
+        if hasattr(self, "library"):
+            self.library.refresh_status(self.current_book)
+
+    def show_folder(self):
+        if self.folder and Path(self.folder).is_dir():
+            files = book_settings.chapter_files(self.folder)
+            desktop.reveal(files[0] if files else self.folder)
 
     def refresh_pronunciations(self, event=None):
         """Show how many words the book's pronunciations.txt fixes; called again when the app regains focus."""
@@ -197,8 +241,7 @@ class BookStep:
 
     def book_state(self):
         """What is saved for the book: voice, settings (rounded like the render args), title, author and cover."""
-        state = {"engine": self.engine, "voice_a": self.voice_a, "voice_b": self.voice_b, "clip": self.clip,
-                 "check": bool(self.check_switch.get()), "cast": self.cast}
+        state = {"voice_a": self.voice_a, "voice_b": self.voice_b, "cast": self.cast}
         state.update({name: round(getattr(self, name).get(), 2) for name in RECOMMENDED})
         state.update(title=self.book_title.get().strip(), author=self.author.get().strip(), cover=self.cover_path)
         return state
@@ -224,11 +267,8 @@ class BookStep:
                 slider = getattr(self, name)
                 slider.set(settings[name])
                 self.value_labels[slider].configure(text=f"{settings[name]:.2f}")
-        self.clip = settings.get("clip")
         self.cast = settings.get("cast") or {"enabled": False, "dialogue": None, "voices": {}}
         self.refresh_cast()
-        if "check" in settings:
-            self.check_switch.select() if settings["check"] else self.check_switch.deselect()
         for field in ("title", "author"):
             entry_ = self.book_title if field == "title" else self.author
             entry_.delete(0, "end")
@@ -238,7 +278,8 @@ class BookStep:
             self.set_cover(settings["cover"])
         else:
             self.clear_cover()
-        self.set_engine(settings.get("engine", self.engine))  # also refreshes the clip list and the rhythm
+        self.set_preview("idle")
+        self.draw_rhythm()
         self.refresh_voices()
         if settings:
             self._append(f"Loaded the voice and settings saved with {Path(self.folder).name}.")
@@ -246,12 +287,18 @@ class BookStep:
     def pick_cover(self):
         path = filedialog.askopenfilename(title="Cover image for the audiobook (square works best in Books)",
                                           filetypes=[("Images", "*.jpg *.jpeg *.png")])
-        if path:
-            self.set_cover(path)
+        if not path:
+            return
+        if self.folder and Path(self.folder).is_dir():
+            try:  # the book keeps its own copy, so moving or deleting the original doesn't lose the cover
+                path = str(book_settings.keep_cover(self.folder, path))
+            except Exception as e:  # can't write in the folder, or not an image: use the original
+                self._append(f"Couldn't copy the cover into the book's folder ({e}); using the original.")
+        self.set_cover(path)
 
     def set_cover(self, path):
         try:
-            image = ImageOps.fit(Image.open(path).convert("RGB"), (220, 220))
+            image = ImageOps.fit(open_picture(path), (220, 220))
         except Exception as e:
             self.notify(f"Couldn't open that image: {e}")
             return
@@ -263,7 +310,7 @@ class BookStep:
 
     def clear_cover(self):
         self.cover_path = None
-        self.cover_thumb.configure(image=None, text="Square\nJPG or PNG")
+        set_image(self.cover_thumb, None, text="Square\nJPG or PNG")
         self.cover_name.configure(text=COVER_HINT, text_color=TEXT3)
         self.cover_clear.pack_forget()
         self.refresh_summary()
@@ -305,14 +352,19 @@ class BookStep:
         if cover:
             self.set_cover(str(cover))
         self.save_book()
+        # The welcome screen's Choose a book… tries to show the Book step as soon as the import starts, while there is
+        # no chapters folder yet, so it stays on welcome: show the set up view now that the folder exists.
+        self.show_view("setup")
         self.show_step("book")
-        self._append("Check the chapter files before you narrate: open the folder, fix any odd line breaks, "
-                     "and delete chapters you don't want read (like a copyright page).", show=True)
+        self._append(f"Check the chapter files before you narrate: click Show in {desktop.FILE_MANAGER}, fix any odd "
+                     "line breaks, and untick chapters you don't want read (like a copyright page).", show=True)
 
     def pick_files(self):
         """One Browse for both: select chapter .md or .txt files to narrate (all of them, or only some), or one book file to
         import into a new folder of chapters. Returns True if a book was opened.
         (A Tk file dialog can't choose a folder, so the chapters are chosen as files: Ctrl+A or ⌘A selects them all.)"""
+        if self.busy("choosing another book"):  # the Browse… buttons on the Book step
+            return False
         start = self.folder if self.folder and Path(self.folder).is_dir() else None
         paths = filedialog.askopenfilenames(
             title=f"Select the chapters to narrate ({desktop.SELECT_ALL} for all), or a book to import", initialdir=start,

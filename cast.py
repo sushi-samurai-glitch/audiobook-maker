@@ -5,7 +5,24 @@ next to the quote ("..." Mara said / said Mara / Mara asked, "..."), another att
 paragraph, or an action beat naming one known character ("Mara frowned. "...""). Anything else is unknown."""
 import re
 
-QUOTE = re.compile(r"“([^”]*)”|\"([^\"]*)\"")
+# Speech in double quotes, curly or straight. A quote that is opened but not closed runs to the end of the
+# paragraph: that is how a speech carrying on over several paragraphs is written.
+_DOUBLE = r"“([^”]*)(?:”|$)|\"([^\"]*)(?:\"|$)"
+# Speech in single quotes, as British books print it. An apostrophe inside a word (don’t, it's) doesn't end it.
+_SINGLE = r"‘((?:[^’]|’(?=\w))*)(?:’|$)|(?<!\w)'((?:[^']|'(?=\w))*)'(?!\w)"
+QUOTE = re.compile(_DOUBLE)
+QUOTE_SINGLE = re.compile(f"{_SINGLE}|{_DOUBLE}")
+
+
+def single_quoted(texts):
+    """Whether these paragraphs (a chapter) put speech in single quotes: true when they have more single-quoted
+    passages than double-quoted ones. Decided for a whole chapter, so a stray 'word' in single quotes in a book
+    that uses double quotes is not taken for speech."""
+    single = double = 0
+    for text in texts:
+        double += len(QUOTE.findall(text))
+        single += len(re.findall(_SINGLE, text))
+    return single > double
 TAG = re.compile(r"\{\s*([^{}]+?)\s*\}\s*")
 VERBS = ("said|says|asked|asks|replied|replies|answered|answers|whispered|whispers|shouted|shouts|yelled|yells|"
          "called|calls|cried|cries|muttered|mutters|murmured|murmurs|added|adds|snapped|snaps|began|begins|"
@@ -37,26 +54,30 @@ def strip_tags(text):
     return re.sub(r"\s{2,}", " ", TAG.sub("", text)).strip()
 
 
-def _pieces(text):
-    """[("narration" | "quote", text, tag_before)] for one paragraph, in order. Tags are removed from the text."""
+def _pieces(text, single=False):
+    """[("narration" | "quote", text, tag_before)] for one paragraph, in order. Tags are removed from the text.
+    single: the chapter puts speech in single quotes (see single_quoted)."""
     pieces, pos = [], 0
-    for m in QUOTE.finditer(text):
+    for m in (QUOTE_SINGLE if single else QUOTE).finditer(text):
+        if m.end() == m.start():
+            continue
         before = text[pos:m.start()]
-        tag = TAG.search(before[-60:]) if before else None
+        tail = before[-60:]
+        tags = list(TAG.finditer(tail))
         tag_name = None
-        if tag and not before[before.rindex("{"):].split("}", 1)[1].strip():  # the tag sits right before the quote
-            tag_name = tag.group(1)
+        if tags and not tail[tags[-1].end():].strip():  # the closest tag sits right before the quote
+            tag_name = tags[-1].group(1)
         pieces.append(("narration", TAG.sub("", before), None))
-        pieces.append(("quote", m.group(1) if m.group(1) is not None else m.group(2), tag_name))
+        pieces.append(("quote", next(g for g in m.groups() if g is not None), tag_name))
         pos = m.end()
     pieces.append(("narration", TAG.sub("", text[pos:]), None))
     return pieces
 
 
-def find_names(text):
+def find_names(text, single=False):
     """Character names attributed by speech tags or {Name} tags in a paragraph (for building the cast)."""
     names = [m.strip() for m in TAG.findall(text)]
-    pieces = _pieces(text)
+    pieces = _pieces(text, single)
     for i, (kind, piece, _) in enumerate(pieces):
         if kind != "quote":
             continue
@@ -75,21 +96,23 @@ LOCKED = "\x00locked"  # a speech tag without a name: stays unknown
 UNSURE = "\x00unsure"  # no clue at all in the paragraph: split_all may work it out from the conversation
 
 
-def split(text, known=()):
+def split(text, known=(), single=None):
     """Split a paragraph into [(text, speaker)], where speaker is None for narration, a name for attributed
     dialogue, or "" for dialogue whose speaker couldn't be worked out."""
-    return [(piece, "" if speaker == UNSURE else speaker) for piece, speaker in _split(text, known)]
+    single = single_quoted([text]) if single is None else single
+    return [(piece, "" if speaker == UNSURE else speaker) for piece, speaker in _split(text, known, single)]
 
 
-def _split(text, known):
+def _split(text, known, single=False):
     """split(), but a quote with no clue at all is marked UNSURE instead of "", for split_all."""
     lead = TAG.match(text)
     paragraph_tag = None
     if lead:
         rest = text[lead.end():]
         # {Name} at the very start applies to every quote in the paragraph unless a quote has its own tag.
-        paragraph_tag = lead.group(1) if not rest.lstrip().startswith(("“", '"')) else None
-    pieces = _pieces(text)
+        opening = ("“", '"', "‘", "'") if single else ("“", '"')
+        paragraph_tag = lead.group(1) if not rest.lstrip().startswith(opening) else None
+    pieces = _pieces(text, single)
     speakers = []
     for i, (kind, piece, tag) in enumerate(pieces):
         if kind != "quote":
@@ -135,15 +158,18 @@ def _split(text, known):
     return segments
 
 
-def split_all(texts, known=()):
+def split_all(texts, known=(), single=None):
     """split() every paragraph of a chapter, then follow the conversation for lines with no clue at all.
+    single: whether the chapter puts speech in single quotes; worked out from the chapter unless given.
 
     In an unbroken run of dialogue paragraphs between two characters, a line with no speaker goes to whichever
     of the two did not speak last, and a line that names one of them (“It's clouds, Wis.”) goes to the other."""
     known = set(known)
+    texts = list(texts)
+    single = single_quoted(texts) if single is None else single
     result, recent = [], []  # recent: the last two different speakers in the current run of dialogue
     for text in texts:
-        segments = _split(text, known)
+        segments = _split(text, known, single)
         quoted = [speaker for _, speaker in segments if speaker is not None]
         if not quoted:
             recent = []  # narration breaks the conversation

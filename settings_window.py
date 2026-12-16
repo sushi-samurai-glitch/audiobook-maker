@@ -1,6 +1,6 @@
 """Settings window: options for this computer rather than one book. Opened from the library pane or with ⌘, (Ctrl+, on Windows).
 
-Sections: Narrating (Gentle mode), Voices and storage (download every voice ahead of time, see what the voices and
+Sections: Narrating (Gentle mode, tell me when a book is done), Display (Larger text), Saving (the audiobooks folder), Voices and storage (download every voice ahead of time, see what the voices and
 the narration cache take, and delete them), and About (version, Copy details, Show log)."""
 import queue
 import shutil
@@ -69,6 +69,7 @@ class SettingsWindow(ctk.CTkToplevel):
         body.grid_columnconfigure(0, weight=1)
         self.build_narrating(body)
         self.build_display(body)
+        self.build_saving(body)
         self.build_voices(body)
         self.build_about(body)
 
@@ -104,7 +105,17 @@ class SettingsWindow(ctk.CTkToplevel):
         label(box, "Uses half the processor and rests for 1 minute after every 5 minutes of narrating.\n"
                    "Kokoro takes about a third longer. Turn it off for the fastest render, for example\n"
                    "overnight. A change applies from the next preview or audiobook.",
-              12, TEXT3, justify="left").grid(row=3, column=0, columnspan=2, sticky="w", padx=18, pady=(0, 16))
+              12, TEXT3, justify="left").grid(row=3, column=0, columnspan=2, sticky="w", padx=18, pady=(0, 4))
+        ctk.CTkFrame(box, fg_color=LINE, height=1).grid(row=4, column=0, columnspan=2, sticky="ew", padx=18, pady=12)
+        label(box, "Tell me when a book is done", 14, TEXT, "bold").grid(row=5, column=0, sticky="w", padx=18)
+        label(box, "A notification and a sound when an audiobook is ready or stops, and the\n"
+                   "Dock icon bounces, so you can leave the app in the background.",
+              13, TEXT2, justify="left").grid(row=6, column=0, sticky="w", padx=18, pady=(2, 16))
+        self.notify = ctk.CTkSwitch(box, text="", width=46, progress_color=AMBER, button_color=KNOB,
+                                    button_hover_color=KNOB_HOVER, fg_color=TRACK,
+                                    command=lambda: book_settings.remember_notify(self.notify.get()))
+        self.notify.select() if book_settings.notify_when_done() else self.notify.deselect()
+        self.notify.grid(row=5, column=1, rowspan=2, padx=(8, 12), pady=(0, 16))
 
     def build_display(self, parent):
         box = self.section(parent, 2, "DISPLAY")
@@ -123,14 +134,42 @@ class SettingsWindow(ctk.CTkToplevel):
         ctk.set_widget_scaling(book_settings.LARGER_TEXT if on else 1.0)
         self.app.fit_min_size()
 
+    def build_saving(self, parent):
+        box = self.section(parent, 4, "SAVING")
+        label(box, "Audiobooks folder", 14, TEXT, "bold").grid(row=0, column=0, sticky="w", padx=18, pady=(16, 2))
+        self.out_text = label(box, "", 13, TEXT2, justify="left", anchor="w", wraplength=520)
+        self.out_text.grid(row=1, column=0, sticky="w", padx=18)
+        label(box, "New audiobooks are saved here. Books you already made stay where they are.", 12, TEXT3,
+              justify="left").grid(row=2, column=0, sticky="w", padx=18, pady=(4, 0))
+        buttons = ctk.CTkFrame(box, fg_color="transparent")
+        buttons.grid(row=3, column=0, sticky="w", padx=18, pady=(10, 16))
+        button(buttons, "Change…", lambda: self.app.choose_out_folder(parent=self), "secondary", width=100,
+               height=30).pack(side="left")
+        button(buttons, f"Show in {desktop.FILE_MANAGER}", self.show_out, "ghost", width=130, height=30).pack(
+            side="left", padx=(8, 0))
+        self.reset_out_btn = button(buttons, "Reset to default", self.app.use_default_out, "ghost", width=130, height=30)
+        self.refresh_saving()
+
+    def refresh_saving(self):
+        """Show the audiobooks folder in use; Reset to default appears only after it was changed."""
+        self.out_text.configure(text=paths.out_label())
+        if paths.is_default_out():
+            self.reset_out_btn.pack_forget()
+        else:
+            self.reset_out_btn.pack(side="left", padx=(8, 0))
+
+    def show_out(self):
+        if paths.OUT.is_dir() or not paths.out_problem():  # the default folder is made if it is missing
+            desktop.reveal(paths.OUT)
+
     def build_voices(self, parent):
-        box = self.section(parent, 4, "VOICES AND STORAGE")
+        box = self.section(parent, 6, "VOICES AND STORAGE")
         label(box, "Voices download the first time you use them. Download them all now to use any voice\n"
                    "offline later. They are kept in Hugging Face's folder, which stays if you remove the app.",
               12, TEXT3, justify="left").grid(row=0, column=0, columnspan=2, sticky="w", padx=18, pady=(16, 4))
         self.rows = {}
         row = 1
-        for key in ("kokoro", "chatterbox", "whisper", "cache"):
+        for key in ("kokoro", "cache"):
             if row > 1:
                 ctk.CTkFrame(box, fg_color=LINE, height=1).grid(row=row, column=0, columnspan=2, sticky="ew", padx=18)
                 row += 1
@@ -140,7 +179,7 @@ class SettingsWindow(ctk.CTkToplevel):
             if key == "cache":
                 name, purpose = "Narration cache", "Every narrated paragraph, so changing a book doesn't narrate it again."
             else:
-                name, purpose = downloads.PACKS[key].name, downloads.PACKS[key].purpose
+                name, purpose = self.pack(key).name, self.pack(key).purpose
             label(frame, name, 13, TEXT, "bold").grid(row=0, column=0, sticky="w")
             label(frame, purpose, 12, TEXT3).grid(row=1, column=0, sticky="w")
             status = label(frame, "", 12, TEXT2)
@@ -162,7 +201,7 @@ class SettingsWindow(ctk.CTkToplevel):
         self.progress_text.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
     def build_about(self, parent):
-        box = self.section(parent, 6, "ABOUT")
+        box = self.section(parent, 8, "ABOUT")
         label(box, f"Audiobook Maker {version.VERSION}", 14, TEXT, "bold").grid(row=0, column=0, sticky="w",
                                                                               padx=18, pady=(16, 2))
         label(box, f"{version.COPYRIGHT}.\n{version.LICENSE_NOTE}", 12, TEXT3, justify="left").grid(
@@ -181,7 +220,7 @@ class SettingsWindow(ctk.CTkToplevel):
 
         ctk.CTkFrame(box, fg_color=LINE, height=1).grid(row=4, column=0, columnspan=2, sticky="ew", padx=18)
         label(box, "Check for updates", 14, TEXT, "bold").grid(row=5, column=0, sticky="w", padx=18, pady=(12, 2))
-        self.update_status = label(box, "", 12, TEXT3, justify="left")
+        self.update_status = label(box, "", 12, TEXT3, justify="left", wraplength=400)  # wraps; was cut off
         self.update_status.grid(row=6, column=0, sticky="w", padx=18)
         self.update_switch = ctk.CTkSwitch(box, text="", width=46, progress_color=AMBER, button_color=KNOB,
                                            button_hover_color=KNOB_HOVER, fg_color=TRACK, command=self.updates_changed)
@@ -203,6 +242,10 @@ class SettingsWindow(ctk.CTkToplevel):
             row=9, column=1, rowspan=2, padx=(8, 14), pady=(12, 16))
 
     # ----- voices and storage
+
+    @staticmethod
+    def pack(key):
+        return downloads.PACKS[key]
 
     def refresh_voices(self):
         """Say what each voice pack and the narration cache take, and whether anything is left to download."""
@@ -288,17 +331,24 @@ class SettingsWindow(ctk.CTkToplevel):
     def delete(self, key):
         if key == "cache":
             what, after = "the narration cache", ("Finished audiobooks are kept, but changing one (a new cover, a "
-                                                  "redone chapter) narrates the whole book again.")
+                                                  "changed pause) narrates the whole book again.")
         else:
             what, after = downloads.PACKS[key].name, "They download again the next time you use them."
+            if downloads.busy():  # a cancelled download's last file is still coming in
+                messagebox.showinfo("A voice is still downloading", "The voice that was downloading when you "
+                                    "stopped is still finishing. Try again in a moment.", parent=self)
+                return
         if not messagebox.askyesno(f"Delete {what}?", after, icon="warning", default="no", parent=self):
             return
         if getattr(self.app, "running", False):
             return  # a run started while the question was open
         if key == "cache":
             shutil.rmtree(NARRATION_CACHE, ignore_errors=True)
-        else:
-            downloads.delete(downloads.PACKS[key])
+            # The Create step's plan knew which chapters were made; they are gone now.
+            self.app.plan_key = None
+            self.app.refresh_summary()
+        elif not downloads.delete(self.pack(key)):  # a download started while the question was open
+            messagebox.showinfo("A voice is still downloading", "Try again once it has finished.", parent=self)
         self.refresh_voices()
 
     # ----- about

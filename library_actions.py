@@ -11,21 +11,32 @@ from library_pane import WIDTH as LIBRARY_WIDTH
 
 
 class LibraryActions:
-    def new_book(self):
+    def busy(self, doing):
+        """True, after saying why, while a narration or an import is running: the import opens its own new book when
+        it's done (finish_import), so opening, starting or deleting a book meanwhile would be taken over by it."""
         if self.running:
-            self.notify("Wait for the narration to finish, or cancel it, before starting another book.")
+            self.notify(f"Wait for the narration to finish, or cancel it, before {doing}.")
+        elif self.importing:
+            self.notify(f"Wait for the book being imported to finish before {doing}.")
+        else:
+            return False
+        return True
+
+    def new_book(self):
+        if self.busy("starting another book"):
             return
         self.save_book()
         self.show_view("welcome")  # its Choose a book… button
 
     def choose_files(self):
+        if self.busy("opening another book"):  # File > Open… and ⌘O work from anywhere
+            return
         if self.pick_files():
             self.show_view("setup")
             self.show_step("book")
 
     def open_book(self, key):
-        if self.running:
-            self.notify("Wait for the narration to finish, or cancel it, before switching books.")
+        if self.busy("switching books"):
             return
         book = library.find(library.load(), key)
         if not book:
@@ -55,8 +66,7 @@ class LibraryActions:
             self.library.refresh()
 
     def delete_book(self, key):
-        if self.running:
-            self.notify("Wait for the narration to finish, or cancel it, before deleting a book.")
+        if self.busy("deleting a book"):
             return
         book = library.find(library.load(), key)
         if book:
@@ -90,15 +100,17 @@ class LibraryActions:
 
     def clear_book(self):
         """No book open: the window as it is on a first launch."""
+        self.close_cast()
         self.folder, self.current_book = "", None
         self.folder_name.configure(text="No book chosen")
         self.folder_parent.configure(text="")
-        for row in self.chapter_list.winfo_children():
-            row.destroy()
-        self.redo_buttons, self.redo_key = [], None
+        self.show_folder_btn.configure(state="disabled")
+        self.list_chapters(None, [])
         self.chapter_status.configure(text="")
+        self.refresh_pronunciations()
         book_settings.forget_folder()
         self.step = "book"
+        self.clear_details()  # the deleted book's title, author and cover, also in the step bar and summaries
         self.show_view("setup")
 
     def play_preview_file(self, path):
