@@ -194,14 +194,30 @@ def short_espeak_path(data, work=None, temp=None):
             continue
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            if link.is_symlink() and os.readlink(link) != data:  # left by a copy of the app that lived elsewhere
-                link.unlink()
-            if not link.is_symlink():
-                link.symlink_to(data, target_is_directory=True)
+            link_folder(link, data)
             return str(link)
         except OSError:
             continue
     return data
+
+
+def link_folder(link, target):
+    """Make link point at the folder target, replacing a link to anywhere else (left by a copy of the app that lived
+    elsewhere). On Windows it is a directory junction, which needs no administrator rights or Developer Mode, unlike
+    a symbolic link; it is made afresh each time, since removing a junction never touches the folder it points at.
+    Raises OSError if link is a real file or folder, or can't be made."""
+    link, target = Path(link), str(target)
+    if sys.platform == "win32":
+        import _winapi
+
+        if os.path.lexists(link):
+            os.rmdir(link)  # a junction goes, its target stays; a real folder with files in it raises OSError
+        _winapi.CreateJunction(target, str(link))
+        return
+    if link.is_symlink() and os.readlink(link) != target:
+        link.unlink()
+    if not link.is_symlink():
+        link.symlink_to(target, target_is_directory=True)
 
 
 def use_short_espeak_path():

@@ -19,3 +19,26 @@ The app is not signed with an Apple Developer ID, so the first launch needs Syst
 Open Anyway (the .dmg background says so, and so does Help).
 
 GitHub Actions (`.github/workflows/release.yml`) runs the same script on a version tag and drafts a release.
+
+# Building the Windows app
+
+`packaging/build_windows.ps1` makes `dist-build/Audiobook-Maker-<version>-windows-x64-setup.exe` on 64-bit Windows 10
+or 11 with [uv](https://docs.astral.sh/uv/) and [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+
+1. The same Python 3.11 environment as on a Mac, from the same `requirements.txt`. PyTorch's Windows build from PyPI
+   runs on the processor only (no graphics card), which is what the Mac app does in practice too.
+2. FFmpeg and ffprobe 7.1.1 from the [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) "essentials" build (GPL), from
+   its GitHub mirror [GyanD/codexffmpeg](https://github.com/GyanD/codexffmpeg), checked against a pinned SHA-256.
+3. `make_windows_files.py` makes `icon.ico` and the version details for the .exe, and PyInstaller builds the
+   `Audiobook Maker` folder from the same `audiobook_maker.spec`.
+4. The built app checks itself, as on a Mac. A windowed Windows program can't print, so it writes the results to
+   `dist-build/self-check.txt` (`--log`), which the script shows.
+5. Inno Setup (`windows_installer.iss`) makes the installer. It installs for the current user only, in
+   `AppData\Local\Programs\Audiobook Maker`, so it never asks for an administrator password, and adds a Start menu
+   entry and an uninstaller.
+
+The installer is not signed, so Windows SmartScreen warns the first time ("Windows protected your PC"): click
+**More info**, then **Run anyway**.
+
+GitHub Actions (`.github/workflows/windows.yml`) runs the script from the Actions tab, on pull requests that change
+the build, and on a version tag, where it adds the installer to the draft release.

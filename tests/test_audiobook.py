@@ -512,6 +512,15 @@ def test_a_link_to_an_old_place_is_replaced(tmp_path):
     assert (tmp_path / "espeak-ng-data").readlink() == Path(LONG)
 
 
+def test_link_folder_never_replaces_a_real_folder(tmp_path):
+    real = tmp_path / "espeak-ng-data"
+    real.mkdir()
+    (real / "keep.txt").write_text("mine")
+    with pytest.raises(OSError):
+        audiobook.link_folder(real, LONG)
+    assert (real / "keep.txt").read_text() == "mine"
+
+
 def test_a_long_app_folder_falls_back_to_temp(short_tmp):
     work = short_tmp / ("w" * audiobook.ESPEAK_PATH_MAX)
     link = audiobook.short_espeak_path(LONG, work=work, temp=short_tmp)

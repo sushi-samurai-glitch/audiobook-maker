@@ -1,0 +1,49 @@
+name: Windows app
+
+# Builds the Windows installer on a Windows runner and runs the app's self-check, narration included. Run it from
+# the Actions tab to get the installer as a download; a pull request that changes the build runs it too. A version
+# tag (v0.9.0) also adds the installer to the draft release the Mac workflow makes, to check and publish by hand.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/windows.yml"
+      - "requirements.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Build, check and make the installer
+        shell: pwsh
+        run: packaging\build_windows.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Audiobook-Maker-windows
+          path: dist-build/*-setup.exe
+          retention-days: 14
+      - name: Add to the draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The Mac workflow makes the draft release; wait for it, then add the installer to it.
+          for i in $(seq 1 60); do
+            gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break
+            sleep 30
+          done
+          gh release upload "$GITHUB_REF_NAME" dist-build/*-setup.exe --clobber
