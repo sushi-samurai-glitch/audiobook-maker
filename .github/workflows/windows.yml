@@ -1,13 +1,16 @@
 name: Windows app
 
 # Builds the Windows installer on a Windows runner and runs the app's self-check, narration included. Run it from
-# the Actions tab to get the installer as a download; a pull request that changes the build runs it too. A version
+# the Actions tab to get the installer as a download; a pull request that changes the app or its build runs it too
+# (nobody else tests on Windows before a release). A version
 # tag (v0.9.0) also adds the installer to the draft release the Mac workflow makes, to check and publish by hand.
 on:
   push:
     tags: ["v*"]
   pull_request:
     paths:
+      - "*.py"
+      - "help.md"
       - "packaging/**"
       - ".github/workflows/windows.yml"
       - "requirements.txt"
