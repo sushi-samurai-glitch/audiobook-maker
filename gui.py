@@ -69,6 +69,9 @@ class App(BookStep, VoiceStep, SoundStep, CreateStep, LibraryActions, Runner, ct
     def __init__(self):
         super().__init__()
         self.title("Audiobook Maker")
+        icon = Path(__file__).parent / "icon.ico"  # the packaged Windows app has one; without it Tk shows its own
+        if sys.platform == "win32" and icon.is_file():
+            self.iconbitmap(default=str(icon))
         self.geometry(f"{1180 + LIBRARY_WIDTH}x860")  # room for the player bar
         # Small enough for a 1366 × 768 laptop or a 1080p screen at 150%: below CONTENT_MIN_WIDTH + LIBRARY_WIDTH the
         # library pane closes to its narrow strip (see fit_library).

@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 import book_settings
+import desktop
 
 WORDS_PER_MINUTE = 160  # Kokoro reading at speed 1.0
 NARRATE_RATE = 18.0  # minutes of audio narrated per minute: an 18-minute chapter takes about a minute (help.md)
@@ -125,5 +126,5 @@ def space_problem(needs, work=".", out="."):
     for free, total in disks.values():
         if free < total + SPARE:
             return (f"This book needs about {size(total + SPARE)} of free disk space, and there is only {size(free)}. "
-                    "Empty the Trash or delete some files, then click Create audiobook again.")
+                    f"Empty the {desktop.TRASH} or delete some files, then click Create audiobook again.")
     return None

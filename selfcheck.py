@@ -68,7 +68,7 @@ def espeak_long_path():
     with tempfile.TemporaryDirectory() as tmp:
         long = Path(tmp) / ("x" * 180) / "espeak-ng-data"
         long.parent.mkdir()
-        long.symlink_to(espeakng_loader.get_data_path(), target_is_directory=True)
+        audiobook.link_folder(long, espeakng_loader.get_data_path())
         EspeakWrapper.set_data_path(audiobook.short_espeak_path(long, work=tmp))
         try:
             word = type("Token", (), {"text": "Zorblaxian", "tag": "NN"})()
@@ -109,6 +109,9 @@ def narrate():
 
 
 def main(argv):
+    if "--log" in argv:  # a Windows app has no console to print to, so the build script reads this file instead
+        log = open(argv[argv.index("--log") + 1], "w", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stderr = log
     results = []
     print(f"Python {sys.version.split()[0]}, frozen={getattr(sys, 'frozen', False)}", flush=True)
     import version

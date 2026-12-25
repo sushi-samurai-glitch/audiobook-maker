@@ -19,7 +19,8 @@ Setting up a book takes four steps, shown in the bar at the top: Book, Voice, So
 ### Tips
 - On the Voice step, press ▶ on any voice card to hear it read the opening of chapter 1 without choosing it. Click the card to choose it.
 - Kokoro renders an 18-minute chapter in about a minute. The Create step works out how long your book will take and how much disk space it needs from its words, and the estimate gets better as the app learns how fast your Mac is.
-- When a book is ready, or if it stops, the Mac shows a notification with a sound and the Dock icon bounces, so you can leave the app in the background. Turn it off in Settings under Narrating.
+[Mac] - When a book is ready, or if it stops, the Mac shows a notification with a sound and the Dock icon bounces, so you can leave the app in the background. Turn it off in Settings under Narrating.
+[Windows] - When a book is ready, or if it stops, the app beeps, so you can leave it in the background. Turn it off in Settings under Narrating.
 - Before it starts, the app checks there is enough free disk space for the whole book. A book needs about half a gigabyte of working space per hour of audio.
 - Cancel works at any stage, including while the volume is levelled, the file is built or the MP3s are exported.
 - Keep the app open while it renders. The Mac won't go to sleep on its own while an audiobook is being made, but closing a laptop's lid still puts it to sleep, so leave the lid open. If it stops partway, click Create audiobook again: finished chapters are skipped, and a half-finished chapter carries on from the paragraph where it stopped.
@@ -71,7 +72,7 @@ Every audiobook is saved in one audiobooks folder: Music › Audiobook Maker, un
 ### Tips
 - Books you made before stay where they were saved. The app remembers where each one is, so Play, Show in Finder and Delete still work.
 - The MP3s from Export MP3s go next to the book's .m4b.
-- The first time the app saves in Desktop, Documents, Downloads or on a drive, macOS asks whether Audiobook Maker may use it. Click OK.
+[Mac] - The first time the app saves in Desktop, Documents, Downloads or on a drive, macOS asks whether Audiobook Maker may use it. Click OK.
 - If the folder isn't there when you click Create audiobook (a drive that isn't plugged in, or a permission you turned down), the app says so straight away and lets you choose another folder or use the usual one.
 - The app never overwrites an audiobook it didn't make: if the folder already has one with the same name, the new one is saved as Title (2).m4b.
 - Saved narration and voice previews stay in the app's own folder, wherever the audiobooks go.
@@ -248,8 +249,9 @@ Fix or rewrite a chapter without rendering the whole book again.
 1. Edit the chapter's .md file and save it.
 2. Open the app. It reopens the last book with the voice and settings it was made with, so you don't need to set anything.
 3. Click Create audiobook. Unchanged chapters show "already rendered, skipping". In the edited chapter, only the paragraphs you changed are narrated again; the rest are reused. Then the .m4b is rebuilt.
-4. In Books, remove the old copy of the audiobook, then double-click the new .m4b in your audiobooks folder.
-5. Sync your iPhone again (see iPhone & Books).
+[Mac] 4. In Books, remove the old copy of the audiobook, then double-click the new .m4b in your audiobooks folder.
+[Mac] 5. Sync your iPhone again (see iPhone & Books).
+[Windows] 4. If your audiobook player keeps its own copy, remove the old one and add the new .m4b from your audiobooks folder.
 
 ### What the app remembers
 - Each book's voice, blend, character voices, every slider, title, author and cover are saved in a file called audiobook-settings.json in its chapters folder.
@@ -301,7 +303,7 @@ Every chapter is levelled to the same volume, and you can also save the book as 
 - Each export replaces the MP3s in that folder, so renamed or removed chapters don't leave old files behind.
 - Stores have their own rules about AI narration. ACX asks you to contact them before submitting it; check each store's rules before uploading.
 
-## iPhone & Books
+## [Mac] iPhone & Books
 iCloud doesn't sync audiobooks you add yourself, so copy the book to your iPhone with Finder.
 
 ### Steps
@@ -321,7 +323,7 @@ Narrating works the Mac's chip hard for a long time. A MacBook Air has no fan, s
 
 ### What it does
 - The voice uses 2 of the Mac's 4 fast cores instead of all of them, which leaves room for everything else.
-- Narrating is marked as background work, so macOS gives the apps you are using the CPU first.
+[Mac] - Narrating is marked as background work, so macOS gives the apps you are using the CPU first.
 - After every 5 minutes of narrating, the app rests for 1 minute so the chip can cool down. The log says when it rests. Cancel works during a rest too.
 
 ### How much slower
@@ -355,7 +357,7 @@ Download every voice ahead of time, see how much room the voices take, and free 
 - Copy details in Settings, for bug reports, includes the app's version and your system but not your name or your files.
 
 ## Updates
-When a new version is out, **Version … is out** appears at the bottom of the library, and in Settings under About. Click it to open the download page. The new version is free too: open the .dmg and drag Audiobook Maker into Applications to replace the old one. Your books, settings and voices stay.
+When a new version is out, **Version … is out** appears at the bottom of the library, and in Settings under About. Click it to open the download page. The new version is free too. [Mac] Open the .dmg and drag Audiobook Maker into Applications to replace the old one. [Windows] Run the new installer; it replaces the old version. [All] Your books, settings and voices stay.
 
 The app checks once a day. **Check now** in Settings checks straight away, and the switch beside Check for updates turns the daily check off.
 
@@ -377,7 +379,7 @@ The main actions have keyboard shortcuts.
 - **Space**: play or pause the player (when the cursor isn't in a text box).
 - **Esc**: close Settings, this guide and other small windows.
 
-These are also in the menu bar: File has New Book and Open…, Help has this guide, and the Audiobook Maker menu has About and Settings.
+[Mac] These are also in the menu bar: File has New Book and Open…, Help has this guide, and the Audiobook Maker menu has About and Settings.
 
 ### Easier reading
 - **Larger text** in Settings, under Display, draws everything a little bigger. The window grows to fit, so it suits a screen bigger than a 13-inch laptop's.
@@ -396,13 +398,18 @@ These are also in the menu bar: File has New Book and Open…, Help has this gui
 
 ### "FFmpeg is needed"
 - FFmpeg is a free program the app uses to even out the volume, join the chapters into one audiobook and play it. The app checks for it before narrating, so you never lose hours of work to a missing FFmpeg.
-- On a Mac, install it with Homebrew: open Terminal, run brew install ffmpeg, then open the app again.
+- The downloaded app includes FFmpeg, so this only happens when the app runs from its source code.
+[Mac] - On a Mac, install it with Homebrew: open Terminal, run brew install ffmpeg, then open the app again.
+[Windows] - On Windows, open PowerShell, run winget install Gyan.FFmpeg, then open the app again.
 
 ### A word is pronounced wrong
 - Add it to the book's pronunciations (see Pronunciations), then create the audiobook again. Only the chapters that use the word are rendered again.
 
-### macOS won't open the app
-- The app isn't signed with a paid Apple developer account, so the first time, macOS says it can't check it. Click Done, then open System Settings → Privacy & Security, scroll down to Security and click Open Anyway next to Audiobook Maker. Confirm with your password or Touch ID. After that it opens normally.
+[Mac] ### macOS won't open the app
+[Mac] - The app isn't signed with a paid Apple developer account, so the first time, macOS says it can't check it. Click Done, then open System Settings → Privacy & Security, scroll down to Security and click Open Anyway next to Audiobook Maker. Confirm with your password or Touch ID. After that it opens normally.
+
+[Windows] ### Windows won't run the installer
+[Windows] - The installer isn't signed with a paid code-signing certificate, so the first time, Windows says "Windows protected your PC". Click More info, then Run anyway. Audiobook Maker installs for you only, so it doesn't ask for an administrator password.
 
 ### "Your last audiobook didn't finish"
 - The app closed while it was making an audiobook: it crashed, the Mac restarted or ran out of power, or the app was forced to quit. The chapters and paragraphs narrated before then are kept.
@@ -411,5 +418,5 @@ These are also in the menu bar: File has New Book and Open…, Help has this gui
 
 ### Something else went wrong
 - The line at the bottom of the main window shows the latest message. Click it to open or close the full log. Errors open the full log automatically.
-- Full details are saved in a log file. To find it, open Settings and click Show log. On a Mac it is in your Library/Logs/Audiobook Maker folder, and the Console app can open it.
+- Full details are saved in a log file. To find it, open Settings and click Show log. [Mac] On a Mac it is in your Library/Logs/Audiobook Maker folder, and the Console app can open it. [Windows] On Windows it is in your AppData\Local\Audiobook Maker\Logs folder.
 - When you report a problem, open Settings, click Copy details and paste them into your message. They give the app's version and your system, without your name.

@@ -4,6 +4,7 @@ from pathlib import Path
 import customtkinter as ctk
 import soundfile as sf
 
+import desktop
 import library
 from theme import BG, CARD, CARD_LINE, FIELD_LINE, RED, TEXT, TEXT2, TEXT3, F, button, label
 
@@ -23,7 +24,7 @@ class DeleteDialog(ctk.CTkToplevel):
         label(self, f"Delete “{name}”?", 22, TEXT, "bold", wraplength=420, justify="left").pack(anchor="w", padx=28, pady=(26, 8))
         files = library.audio_files(book)
         what = "The audiobook, its MP3s and its saved narration go" if book["folder"] else "The audiobook file goes"
-        label(self, f"{what} to the Trash, so you can get them back. The book leaves your library.", 14, TEXT2,
+        label(self, f"{what} to the {desktop.TRASH}, so you can get them back. The book leaves your library.", 14, TEXT2,
               wraplength=420, justify="left").pack(anchor="w", padx=28)
         if not files:
             label(self, "There's no audio for it yet, so only the library entry goes.", 12, TEXT3, wraplength=420,
@@ -32,7 +33,7 @@ class DeleteDialog(ctk.CTkToplevel):
         if book["folder"] and Path(book["folder"]).is_dir():
             box = ctk.CTkFrame(self, fg_color=CARD, border_color=CARD_LINE, border_width=1, corner_radius=12)
             box.pack(fill="x", padx=28, pady=(18, 0))
-            ctk.CTkCheckBox(box, text=f"Also move the chapter files (“{Path(book['folder']).name}”) to the Trash",
+            ctk.CTkCheckBox(box, text=f"Also move the chapter files (“{Path(book['folder']).name}”) to the {desktop.TRASH}",
                             variable=self.chapters_too, font=F(13, "bold"), text_color=TEXT, fg_color=RED,
                             hover_color="#FF8277", border_color=FIELD_LINE).pack(anchor="w", padx=16, pady=(14, 2))
             label(box, "Leave this off to keep them and narrate the book again later.", 12, TEXT3).pack(

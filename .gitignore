@@ -24,9 +24,11 @@ audiobook-settings.json
 # Local audio clips
 voices/
 
-# Building the Mac app (packaging/build_mac.sh)
+# Building the Mac and Windows apps (packaging/build_mac.sh, packaging/build_windows.ps1)
 dist-build/
 packaging/bin/
 packaging/icon.png
+packaging/icon.ico
+packaging/version_info.txt
 .coverage
 THIRD-PARTY-LICENSES.txt

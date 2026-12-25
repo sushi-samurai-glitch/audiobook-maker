@@ -11,15 +11,17 @@ The source code of every released version of Audiobook Maker is on GitHub under 
 
 | Software | Licence | Used for |
 |---|---|---|
-| [FFmpeg](https://ffmpeg.org) 6.0, static build from [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) | GPL-3.0 (built with GPL parts) | Levelling, joining and playing audio |
+| [FFmpeg](https://ffmpeg.org): 6.0 static build from [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) on a Mac, 7.1.1 "essentials" build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) on Windows | GPL-3.0 (built with GPL parts) | Levelling, joining and playing audio |
 | [espeak-ng](https://github.com/espeak-ng/espeak-ng), through espeakng-loader | GPL-3.0 | Kokoro's pronunciation of unknown words |
 | [phonemizer-fork](https://github.com/thewh1teagle/phonemizer-fork) | GPL-3.0 | Kokoro's text to sounds |
 | [pykakasi](https://codeberg.org/miurahr/pykakasi) | GPL-3.0 | Installed with Kokoro's text reader (Japanese; not used for English) |
 | [libsndfile](https://libsndfile.github.io/libsndfile/), through soundfile | LGPL-2.1 | Reading and writing audio files |
 | [num2words](https://github.com/savoirfairelinux/num2words) | LGPL-2.1 | Kokoro reading numbers aloud |
 
-FFmpeg's source for the bundled 6.0 build is at <https://ffmpeg.org/releases/ffmpeg-6.0.tar.xz>, and the build
-scripts at <https://github.com/eugeneware/ffmpeg-static>.
+FFmpeg's source for the bundled 6.0 build (Mac) is at <https://ffmpeg.org/releases/ffmpeg-6.0.tar.xz>, and the build
+scripts at <https://github.com/eugeneware/ffmpeg-static>. The source for the 7.1.1 build (Windows) is at
+<https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz>, and how it was built at <https://www.gyan.dev/ffmpeg/builds/> and
+<https://github.com/GyanD/codexffmpeg>.
 
 ## Permissive licences
 

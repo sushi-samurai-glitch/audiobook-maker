@@ -4,6 +4,7 @@ A part of the main window (gui.App); self is the App."""
 from pathlib import Path
 
 import book_settings
+import desktop
 import library
 from delete_windows import DeleteDialog, preview_files, preview_name
 from library_pane import CONTENT_MIN_WIDTH
@@ -82,10 +83,10 @@ class LibraryActions:
         try:
             moved = library.delete(key, chapters_too)
         except OSError as e:
-            self.notify(f"Couldn't move everything to the Trash: {e}")
+            self.notify(f"Couldn't move everything to the {desktop.TRASH}: {e}")
             self.library.refresh()
             return
-        self._append(f"Deleted {library.display_name(book)}: moved {len(moved)} item{'s' if len(moved) != 1 else ''} to the Trash.")
+        self._append(f"Deleted {library.display_name(book)}: moved {len(moved)} item{'s' if len(moved) != 1 else ''} to the {desktop.TRASH}.")
         if key == self.current_book:
             if book["folder"]:
                 self.folder = ""  # nothing of it to save or go back to
@@ -124,7 +125,7 @@ class LibraryActions:
                 self.forget_preview(path)  # stops it first if it's playing
                 send2trash(str(path))
         except OSError as e:
-            self.notify(f"Couldn't move a preview to the Trash: {e}")
+            self.notify(f"Couldn't move a preview to the {desktop.TRASH}: {e}")
         self.library.refresh()
 
     def delete_all_previews(self):
