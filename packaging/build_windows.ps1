@@ -5,6 +5,7 @@
 # internet. Nothing is installed outside dist-build\ and packaging\bin\.
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"  # Invoke-WebRequest is many times slower while it draws a progress bar
+$env:PYTHONUTF8 = "1"  # Python writes files and output as UTF-8, not the Windows code page (licences have names like Ř)
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $Root = (Get-Location).Path
 $Out = if ($env:OUT) { $env:OUT } else { Join-Path $Root "dist-build" }
@@ -43,15 +44,16 @@ if (-not ((Test-Path packaging\bin\ffmpeg.exe) -and (Test-Path packaging\bin\ffp
 
 Write-Host "== Licences"
 # Every bundled Python package's licence text, for Settings > Licences (see THIRD-PARTY-NOTICES.md).
-$packages = & uv tool run --from pip-licenses==5.5.5 pip-licenses --python $Py --from=mixed --with-urls `
-    --with-license-file --no-license-path --format=plain-vertical
-if ($LASTEXITCODE -ne 0) { throw "pip-licenses failed" }
+$packagesFile = "$Out\python-licences.txt"
+Run uv tool run --from pip-licenses==5.5.5 pip-licenses --python $Py --from=mixed --with-urls `
+    --with-license-file --no-license-path --format=plain-vertical --output-file $packagesFile
+$packages = Get-Content -Encoding UTF8 $packagesFile
 $licences = @(
     "Audiobook Maker $Version`: licences of the software it includes"
     "A summary is in THIRD-PARTY-NOTICES.md. FFmpeg (bundled, GPL-3.0) has the same licence as the app, below."
     ""
     "==== Audiobook Maker and FFmpeg: GNU General Public License, version 3 ===="
-    (Get-Content -Raw LICENSE)
+    (Get-Content -Raw -Encoding UTF8 LICENSE)
     ""
     "==== Python packages ===="
 ) + $packages
