@@ -30,6 +30,16 @@ jobs:
       - name: Build, check and make the installer
         shell: pwsh
         run: packaging\build_windows.ps1
+      - name: Install it, open it and uninstall it
+        shell: pwsh
+        run: packaging\try_windows_install.ps1 (Get-Item dist-build\*-setup.exe).FullName dist-build\screenshot.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Windows-screenshot
+          path: dist-build/screenshot.png
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
           name: Audiobook-Maker-windows
