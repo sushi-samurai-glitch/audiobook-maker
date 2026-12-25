@@ -1,5 +1,6 @@
 """Help window: topics from help.md in the left pane, the selected topic's guide on the right."""
 import re
+import sys
 from pathlib import Path
 
 import customtkinter as ctk
@@ -9,13 +10,60 @@ from theme import BG, CARD, CARD_LINE, HOVER, LABEL, LINE, PANE, RAISED, TEXT, T
 HELP_FILE = Path(__file__).with_name("help.md")
 
 
-def load_topics():
-    """Return {topic name: [non-empty lines]} in the order they appear in help.md."""
+# help.md is written for a Mac. Text after [Mac] or [Windows] shows only on that system, up to the next tag or the
+# end of the line, and [All] goes back to showing on both; "## [Mac] Topic" is a whole topic for one system. On
+# Windows these words are swapped too, longest first, so the same sentence fits both.
+TAG = re.compile(r"\[(Mac|Windows|All)\] ?")
+WINDOWS_WORDS = [
+    ("that plays in Apple Books", "that plays in any audiobook player"),
+    ("or Open in Books to add it to Apple Books", "or Open to play it"),
+    ("the chapter name in Books", "the chapter name in your audiobook player"),
+    ("Books shows audiobook covers as squares", "Audiobook players show covers as squares"),
+    ("in iCloud Drive", "in OneDrive"),
+    ("A MacBook Air has no fan, so it gets warm", "A thin laptop without a fan gets warm"),
+    ("2 of the Mac's 4 fast cores", "2 of the processor's cores"),
+    ("works the Mac's chip hard", "works the processor hard"),
+    ("so the chip can cool down", "so the processor can cool down"),
+    ("more responsive Mac", "more responsive computer"),
+    ("⌘Return", "Ctrl+Enter"),
+    ("VoiceOver", "Narrator"),
+    ("Show in Finder", "Show in Explorer"),
+    ("TextEdit", "Notepad"),
+    ("Trash", "Recycle Bin"),
+    ("⌘-click", "Ctrl-click"),
+    ("⌘", "Ctrl+"),
+    ("your Mac", "your computer"),
+    ("The Mac", "The computer"),
+    ("the Mac", "the computer"),
+]
+
+
+def for_system(line, system):
+    """line with only the parts for system ("Mac" or "Windows") kept, and on Windows its words swapped."""
+    parts = TAG.split(line)
+    kept, showing = parts[0], True
+    for tag, text in zip(parts[1::2], parts[2::2], strict=True):
+        showing = tag in ("All", system)
+        kept += text if showing else ""
+    if system == "Windows":
+        for mac, windows in WINDOWS_WORDS:
+            kept = kept.replace(mac, windows)
+    return kept.strip()
+
+
+def load_topics(system=None):
+    """Return {topic name: [non-empty lines]} in the order they appear in help.md, for system ("Mac" or "Windows";
+    this computer's by default)."""
+    system = system or ("Windows" if sys.platform == "win32" else "Mac")
     text = re.sub(r"<!--.*?-->", "", HELP_FILE.read_text(encoding="utf-8"), flags=re.S)
     topics = {}
     for section in re.split(r"^## ", text, flags=re.M)[1:]:
         name, _, body = section.partition("\n")
-        topics[name.strip()] = [line.strip() for line in body.splitlines() if line.strip()]
+        tag = TAG.match(name)
+        if tag and tag.group(1) not in ("All", system):
+            continue
+        lines = (for_system(line, system) for line in body.splitlines())
+        topics[for_system(name, system)] = [line for line in lines if line]
     return topics
 
 

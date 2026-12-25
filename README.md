@@ -18,6 +18,8 @@ also export one MP3 per chapter. Everything runs offline once the voices have do
 
 ## Download
 
+### Mac
+
 Get `Audiobook-Maker-<version>-mac-arm64.dmg` from the [Releases page](https://github.com/sushi-samurai-glitch/audiobook-maker/releases/latest). It needs a Mac with Apple silicon (M1 or newer)
 and macOS 12 or later, plus about 1 GB of disk for the voices, which download the first time each one is used.
 Books in English only, for now.
@@ -32,7 +34,21 @@ Books in English only, for now.
    3. Click **Open Anyway** next to Audiobook Maker.
    4. Confirm with your password or Touch ID. After that it opens normally.
 
-The download includes FFmpeg and everything else the app needs; nothing else to install.
+### Windows (experimental)
+
+Get `Audiobook-Maker-<version>-windows-x64-setup.exe` from the same Releases page. It needs 64-bit Windows 10 or 11 on
+an Intel or AMD processor, plus about 1 GB of disk for the voices. The Windows version is new and has had less testing
+than the Mac one; please [report anything odd](https://github.com/sushi-samurai-glitch/audiobook-maker/issues).
+
+1. Run the installer. It installs for you only, so it doesn't ask for an administrator password.
+2. The installer isn't signed with a paid code-signing certificate, so the first time Windows says **Windows
+   protected your PC**. Click **More info**, then **Run anyway**.
+3. Open **Audiobook Maker** from the Start menu. To remove it, use **Settings → Apps → Installed apps**.
+
+Narrating runs on the processor, as on a Mac, so how fast it goes depends on the computer; an older laptop takes
+longer.
+
+Both downloads include FFmpeg and everything else the app needs; nothing else to install.
 
 ## Run from source (Mac)
 
@@ -48,13 +64,13 @@ uv pip install --python .venv/bin/python -r requirements.txt
 ```
 
 Or double-click **Audiobook Maker.app** in the project folder. To open it from the Dock or Applications, drag an alias
-of it there rather than moving it. To build the .dmg yourself, see [packaging/README.md](packaging/README.md).
+of it there rather than moving it. To build the .dmg or the Windows installer yourself, see [packaging/README.md](packaging/README.md).
 
 ## Where files go
 
 The app keeps its own files (saved narration, previews and settings) in
-**~/Library/Application Support/Audiobook Maker** and saves audiobooks to **Music/Audiobook Maker** (change it in
-Settings under Saving). Each book's settings are saved next to its chapters, in `audiobook-settings.json`.
+**~/Library/Application Support/Audiobook Maker** on a Mac (**AppData\Local\Audiobook Maker** on Windows) and saves
+audiobooks to **Music/Audiobook Maker** (change it in Settings under Saving). Each book's settings are saved next to its chapters, in `audiobook-settings.json`.
 
 ## Privacy
 

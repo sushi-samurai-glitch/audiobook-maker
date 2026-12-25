@@ -11,6 +11,7 @@ MOD = "⌘" if IS_MAC else "Ctrl+"  # in words, e.g. ⌘F
 SELECT_ALL = "⌘A" if IS_MAC else "Ctrl+A"
 FILE_MANAGER = "Finder" if IS_MAC else "Explorer" if IS_WINDOWS else "the file manager"
 TEXT_EDITOR = "TextEdit" if IS_MAC else "Notepad" if IS_WINDOWS else "your text editor"
+TRASH = "Recycle Bin" if IS_WINDOWS else "Trash"  # where Delete moves files
 VENV_PYTHON = r".venv\Scripts\python.exe" if IS_WINDOWS else ".venv/bin/python"
 
 

@@ -26,7 +26,7 @@ GitHub Actions (`.github/workflows/release.yml`) runs the same script on a versi
 or 11 with [uv](https://docs.astral.sh/uv/) and [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 
 1. The same Python 3.11 environment as on a Mac, from the same `requirements.txt`. PyTorch's Windows build from PyPI
-   runs on the processor only (no graphics card), which is what the Mac app does in practice too.
+   runs on the processor only (no graphics card), as the Mac app does.
 2. FFmpeg and ffprobe 7.1.1 from the [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) "essentials" build (GPL), from
    its GitHub mirror [GyanD/codexffmpeg](https://github.com/GyanD/codexffmpeg), checked against a pinned SHA-256.
 3. `make_windows_files.py` makes `icon.ico` and the version details for the .exe, and PyInstaller builds the
